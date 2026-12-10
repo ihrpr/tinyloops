@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { buildHome, buildStats, buildDay, buildRhythm, buildExplore } from '../server/views.js';
 import { isoToWallMs } from '../server/time.js';
 import { buildMilestones } from '../server/milestones.js';
+import { buildWeaning } from '../server/weaning.js';
 import { eventParams } from '../server/validate.js';
 
 const NOW = isoToWallMs('2026-08-29T14:00');
@@ -932,5 +933,48 @@ describe('milestones', () => {
     expect(h.summary.rows.find((r) => r.label === 'Milestone').value).toBe('Rolled over');
     const on = buildHome(events, { ...SETTINGS, enabled_types: 'feed,milestone' }, NOW);
     expect(on.types.find((t) => t.key === 'milestone').enabled).toBe(true);
+  });
+});
+
+describe('weaning chart', () => {
+  const events = newestFirst([
+    ev('solid', '2026-08-29T12:00', { notes: 'carrot, scrambled eggs', side: 'lots' }),
+    ev('solid', '2026-08-28T12:00', { notes: 'Carrot, carrot, dragon fruit', side: 'taste' }),
+    ...[1, 2, 3, 4, 5, 6].map((n) => ev('solid', `2026-08-1${n}T12:00`, { notes: 'banana', side: 'some' })),
+    ev('feed', '2026-08-29T09:00', { notes: 'carrot', durationMin: 5 }),
+  ]);
+  const w = buildWeaning(events, { enabled_types: 'feed,solid' }, NOW);
+  const food = (name) => w.groups.flatMap((g) => g.foods).find((f) => f.name.toLowerCase() === name);
+
+  it('ticks each preset food once per meal, oldest first', () => {
+    expect(w.enabled).toBe(true);
+    expect(w.meals).toBe(8);
+    expect(w.headline).toBe('4 foods tried');
+    const carrot = food('carrot');
+    expect(carrot.count).toBe(2); // "Carrot, carrot" in one meal is one taste
+    expect(carrot.ticks.map((t) => t.amount)).toEqual(['taste', 'lots']);
+    expect(carrot.detail).toBe('first Yesterday · last Today');
+    const banana = food('banana');
+    expect(banana.ticks).toHaveLength(5);
+    expect(banana.more).toBe(1);
+    expect(food('pear').count).toBe(0);
+    expect(w.groups.find((g) => g.key === 'veg')).toMatchObject({ tried: 1 });
+  });
+
+  it('puts typed foods in "Other foods" and spots allergens by word', () => {
+    const other = w.groups.find((g) => g.key === 'other');
+    expect(other.foods.map((f) => f.name)).toEqual(['dragon fruit', 'scrambled eggs']);
+    expect(food('scrambled eggs').allergen).toBe(true);
+    const egg = w.allergens.find((a) => a.label === 'Egg');
+    expect(egg.count).toBe(1);
+    expect(egg.detail).toBe('scrambled eggs · first Today');
+    expect(w.allergens.find((a) => a.label === 'Peanut').count).toBe(0);
+    expect(w.allergensDone).toBe(1);
+  });
+
+  it('is an empty chart before the first meal', () => {
+    const empty = buildWeaning([], { enabled_types: 'feed' }, NOW);
+    expect(empty).toMatchObject({ enabled: false, meals: 0, headline: '0 foods tried', sub: '' });
+    expect(empty.groups.some((g) => g.key === 'other')).toBe(false);
   });
 });

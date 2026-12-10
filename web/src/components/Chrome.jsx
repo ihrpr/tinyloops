@@ -31,6 +31,7 @@ export function Chrome({ topDate, sheetUrl, onSettings, children }) {
         <NavLink to="/stats" className={({ isActive }) => 'tab' + (isActive ? ' on' : '')}>Stats</NavLink>
         <NavLink to="/growth" className={({ isActive }) => 'tab' + (isActive ? ' on' : '')}>Growth</NavLink>
         <NavLink to="/milestones" className={({ isActive }) => 'tab' + (isActive ? ' on' : '')}>Milestones</NavLink>
+        <NavLink to="/weaning" className={({ isActive }) => 'tab' + (isActive ? ' on' : '')}>Weaning</NavLink>
       </div>
 
       {children}

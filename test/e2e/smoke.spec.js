@@ -66,3 +66,10 @@ test('demo milestones view renders the timeline', async ({ page }) => {
   await expect(page.getByText('First smile')).toBeVisible();
   await expect(page.getByRole('heading', { name: /months? old/i }).first()).toBeVisible();
 });
+
+test('demo weaning view renders the first-foods chart', async ({ page }) => {
+  await page.goto('/weaning?demo');
+  await expect(page.getByText(/\d+ foods tried/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Vegetables/ })).toBeVisible();
+  await expect(page.locator('.wn-food.tried').first()).toBeVisible();
+});

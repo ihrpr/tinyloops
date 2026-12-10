@@ -54,7 +54,8 @@ export function demoGrowth(nowWall) {
 }
 
 const FOODS = ['baby rice', 'carrot', 'sweet potato', 'banana', 'porridge',
-  'broccoli', 'avocado', 'apple', 'pear', 'egg'];
+  'broccoli', 'avocado', 'apple', 'yoghurt', 'pear', 'egg', 'toast',
+  'peanut butter', 'butternut squash', 'salmon'];
 
 function generateDemo(nowWall) {
   const out = [];
@@ -87,7 +88,7 @@ function generateDemo(nowWall) {
     // weaning began ~6 weeks ago: one solids meal a day, a new food every
     // few days, sometimes paired with an old favourite
     if (day < 42) {
-      const tried = FOODS.slice(0, Math.min(FOODS.length, Math.ceil((42 - day) / 4)));
+      const tried = FOODS.slice(0, Math.min(FOODS.length, Math.ceil((42 - day) / 3)));
       const main = tried[(42 - day) % tried.length];
       const extra = tried[(44 - day) % tried.length];
       add('solid', day * 24 + 12.5, {

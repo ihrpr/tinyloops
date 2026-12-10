@@ -430,11 +430,16 @@ details.platform[open] summary::after { transform: rotate(225deg); }
   display: flex; gap: 6px; margin-bottom: 14px;
   background: var(--chip); padding: 4px; border-radius: 12px;
 }
-.tab { flex: 1 1 auto; text-align: center; white-space: nowrap; padding: 9px 6px; border-radius: 9px; background: transparent; color: var(--muted); font-family: var(--display); font-weight: 600; font-size: 15px; }
+.tab {
+  flex: 1 1 auto; text-align: center; text-decoration: none; white-space: nowrap;
+  /* shrink with the screen so every tab label fits on a narrow phone */
+  padding: 9px clamp(2px, 1.2vw, 6px); font-size: clamp(12.5px, 3.6vw, 15px);
+  border-radius: 9px; background: transparent; color: var(--muted);
+  font-family: var(--display); font-weight: 600;
+}
 .tab.on { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
-/* four tabs on a narrow phone: tighten so "Milestones" still fits */
-@media (max-width: 379px) {
-  .tab { font-size: 13.5px; padding: 9px 4px; }
+@media (max-width: 479px) {
+  .tabs { gap: 2px; }
 }
 
 /* ---------- open (running) activities ---------- */
@@ -726,7 +731,7 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 
 /* ---------- milestones ---------- */
 
-.ms-summary { margin: 2px 2px 10px; }
+.view-summary { margin: 2px 2px 10px; }
 .ms-hint { margin: 0 2px 10px; }
 .ms-hint a { color: var(--accent); }
 
@@ -750,13 +755,61 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 .ms-title { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
 .ms-sub { font-size: 12.5px; color: var(--muted); }
 
+/* ---------- weaning (first-foods chart) ---------- */
+
+.wn-headline { font-family: var(--display); font-weight: 700; font-size: 20px; }
+.wn-count { font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+.wn-allergens {
+  list-style: none; margin: 0 0 12px; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px;
+}
+.wn-allergens li {
+  display: flex; align-items: center; gap: 7px; padding: 7px 10px;
+  border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 14px;
+}
+.wn-allergens li.done {
+  border: 1px solid transparent; background: var(--card); color: var(--ink); box-shadow: var(--shadow);
+}
+.wn-allergens li:not(.done) > span:first-child { filter: grayscale(1); opacity: .55; }
+.wn-al-name { flex: 1; min-width: 0; }
+.wn-al-n { font-size: 12.5px; font-weight: 600; color: var(--accent); }
+.wn-legend { flex-wrap: wrap; gap: 4px 12px; margin: 0 2px 10px; }
+.wn-groups { display: grid; gap: 0 14px; }
+.wn-group { padding-bottom: 8px; }
+.wn-group h3 { margin: 0 0 6px; }
+.wn-foods { list-style: none; margin: 0; padding: 0; }
+.wn-food {
+  display: flex; align-items: center; gap: 8px; padding: 5px 0;
+  border-top: 1px solid var(--line); color: var(--muted);
+}
+.wn-food:first-child { border-top: 0; }
+.wn-food.tried { color: var(--ink); }
+.wn-food:not(.tried) .wn-emoji { filter: grayscale(1); opacity: .5; }
+.wn-emoji { width: 22px; text-align: center; flex: none; }
+.wn-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14.5px; }
+.wn-food.tried .wn-name { font-weight: 600; }
+.wn-al-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--warm); margin-left: 6px; vertical-align: middle;
+}
+.wn-boxes { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.wn-box {
+  display: inline-block; width: 15px; height: 15px; border-radius: 4px;
+  border: 1.5px solid var(--line); background: transparent; box-sizing: border-box;
+}
+.wn-box.taste { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.wn-box.some { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 62%, transparent); }
+.wn-box.lots { border-color: var(--accent-strong); background: var(--accent-strong); }
+.wn-more { width: 24px; font-size: 12px; font-weight: 600; color: var(--accent); text-align: left; }
+
 /* ---------- desktop ---------- */
 
 @media (min-width: 880px) {
   body { font-size: 15px; }
   .wrap { max-width: 960px; padding-top: 28px; }
   h1 { font-size: 24px; }
-  .tabs { max-width: 440px; }
+  .tabs { max-width: 540px; }
+  .wn-groups { grid-template-columns: 1fr 1fr; align-items: start; }
 
   #logView {
     display: grid;

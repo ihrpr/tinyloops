@@ -9,7 +9,7 @@
  */
 
 import { dayStart, wallMsToIso, wallMsToDate, MS_PER_DAY, MS_PER_MIN } from './time.js';
-import { foodTokens, foodChips } from './foods.js';
+import { foodTokens, foodChips, foodHistory } from './foods.js';
 
 export const TYPES = {
   feed:   { label: 'Breastfeed',        short: 'Breast',  emoji: '🤱', timed: true },
@@ -54,7 +54,7 @@ const pad = (n) => String(n).padStart(2, '0');
 // null start_time can only come from a human blanking the cell in the sheet
 const fmtTime = (w) => (w == null ? '—' : `${pad(d(w).getUTCHours())}:${pad(d(w).getUTCMinutes())}`);
 
-function fmtDay(w, nowWall) {
+export function fmtDay(w, nowWall) {
   const today = dayStart(nowWall);
   if (w >= today) return 'Today';
   if (w >= today - MS_PER_DAY) return 'Yesterday';
@@ -770,19 +770,10 @@ export function buildStats(events, settings, fromWall, toWall) {
   // First-tastes diary — deliberately ALL-TIME, not range-bound: "has she
   // had egg before?" needs the full history. Grouped case-insensitively on
   // the comma-separated food tokens; first-typed casing wins the display.
-  const foodMap = new Map();
-  for (const e of events.slice().reverse()) { // oldest first
-    if (e.type !== 'solid' || e.startWall == null) continue;
-    for (const t of foodTokens(e)) {
-      const f = foodMap.get(t.toLowerCase());
-      if (f) f.count += 1;
-      else foodMap.set(t.toLowerCase(), { food: t.slice(0, 60), firstWall: e.startWall, count: 1 });
-    }
-  }
-  const foods = [...foodMap.values()]
-    .sort((a, b) => b.firstWall - a.firstWall)
+  const foods = [...foodHistory(events).values()]
+    .sort((a, b) => b.meals[0].startWall - a.meals[0].startWall)
     .slice(0, 200)
-    .map((f) => ({ food: f.food, first: fmtDay(f.firstWall, toWall), count: f.count }));
+    .map((f) => ({ food: f.name, first: fmtDay(f.meals[0].startWall, toWall), count: f.meals.length }));
 
   return {
     foods,

@@ -19,6 +19,7 @@ import * as passkeys from './passkeys.js';
 import { buildHome, buildStats, buildDay, buildRhythm, buildExplore, TYPES, MAX_STATS_DAYS } from './views.js';
 import { buildGrowth } from './growth.js';
 import { buildMilestones } from './milestones.js';
+import { buildWeaning } from './weaning.js';
 import { isoToWallMs, dayStart, MS_PER_DAY } from './time.js';
 import { eventParams, shareEmail, caregiverName, growthParams, profileParams,
   targetSchedule, buildTargetPlan } from './validate.js';
@@ -301,6 +302,7 @@ app.use('/api/*', async (c, next) => {
     return c.json(buildMilestones(events,
       { ...DEMO_SETTINGS, ...demoGrowth(now).settings }, now));
   }
+  if (path === '/api/weaning') return c.json(buildWeaning(events, DEMO_SETTINGS, now));
   return c.json({ error: 'Not available in demo mode.' }, 404);
 });
 
@@ -334,6 +336,8 @@ app.use('/api/settings', requireSheet);
 app.use('/api/share', requireSheet);
 app.use('/api/growth', requireSheet);
 app.use('/api/growth/*', requireSheet);
+app.use('/api/milestones', requireSheet);
+app.use('/api/weaning', requireSheet);
 app.use('/api/caregivers', requireSheet);
 app.use('/api/caregivers/*', requireSheet);
 
@@ -417,6 +421,13 @@ app.get('/api/days/:date', async (c) => {
 app.get('/api/milestones', async (c) => {
   const state = await loadState(c);
   return c.json(buildMilestones(state.events, state.settings, nowWall(c)));
+});
+
+// ---------- weaning (a first-foods chart built from the Solids rows) ----------
+
+app.get('/api/weaning', async (c) => {
+  const state = await loadState(c);
+  return c.json(buildWeaning(state.events, state.settings, nowWall(c)));
 });
 
 // ---------- growth (measurements + WHO centile charts) ----------

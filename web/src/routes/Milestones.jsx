@@ -71,7 +71,7 @@ export function Milestones() {
       {needsReauth && <ReauthBanner />}
       <div id="milestonesView">
         {(data.total > 0 || data.ageLabel) && (
-          <div className="ms-summary muted">
+          <div className="view-summary muted">
             {[data.total > 0 && data.headline, data.ageLabel].filter(Boolean).join(' · ')}
           </div>
         )}
