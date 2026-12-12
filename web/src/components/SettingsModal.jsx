@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { api } from '../api.js';
 import { IconChip } from './icons.jsx';
 
-// Shared settings (nursing ml + which activities show), stored in the sheet's
-// Settings tab. types comes from home.types; initial values from home.settings.
+// Shared settings (nursing ml, visible activities, night window, target-day
+// plan), stored in the sheet's Settings tab. Activity types come from
+// home.types; initial values from home.settings.
 const hm = (min) =>
   `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 

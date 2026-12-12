@@ -6,7 +6,7 @@
 // drawing (hand-rolled SVG: neither view is a chart Recharts can express).
 
 const MIN_DAY = 1440;
-// axis ticks every 3h — 6h steps proved too coarse to place a nap against
+// axis ticks every 3h — 6h steps were too coarse to place a nap against
 const TICK_HOURS = [0, 3, 6, 9, 12, 15, 18, 21, 24];
 
 function fmtHm(min) {

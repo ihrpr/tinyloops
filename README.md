@@ -1,64 +1,77 @@
 # Tinyloops
 
-Baby tracker at [tinyloops.app](https://tinyloops.app): feeds, sleep, nappies
-and pumping, logged in seconds and shared with your partner. Your data lives
-in a Google Sheet in **your own Drive** — export it, open it, delete it any
-time; the server stores only account and encrypted Google tokens.
+[![CI](https://github.com/ihrpr/tinyloops/actions/workflows/ci.yml/badge.svg)](https://github.com/ihrpr/tinyloops/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-## Architecture
+A privacy-first baby tracker that keeps every entry in a Google Sheet the
+family owns. Try it at **[tinyloops.app](https://tinyloops.app)**, or open the
+[demo](https://tinyloops.app/?demo) — no sign-in needed.
 
-One Cloudflare Worker serves both the React SPA (built from `web/` with Vite
-into `dist/`) and the API (`server/`, [Hono](https://hono.dev)):
+## Screenshots
 
-- **`/auth/*`** — Google sign-in (authorization-code flow). The refresh token
-  is stored AES-GCM-encrypted in D1; sessions are httpOnly cookies with a
-  rolling ~90-day expiry. Sign in once per device.
-- **`/api/*`** — render-ready JSON per view. All logic lives server-side; the
-  React client renders and collects input. Writes return a fresh home payload
-  so the UI updates in one round trip. Charts use [Recharts](https://recharts.org).
-- **D1** (`schema.sql`) — `users` and `sessions` only. Baby data never
-  touches our database.
-- **The sheet** — tabs `Log` + `Settings`, datetimes as native serial
-  numbers (see `server/time.js`; never strings). The spreadsheet is a
-  stable contract: anything else reading or writing it keeps working.
+<table>
+  <tr>
+    <td align="center"><img src="web/public/screens/log.png" alt="Log view: activity buttons and a running breastfeed timer" width="200"><br><sub>Log</sub></td>
+    <td align="center"><img src="web/public/screens/rhythm.png" alt="Day summary: sleeps and feeds on a 24-hour line" width="200"><br><sub>Day summary</sub></td>
+    <td align="center"><img src="web/public/screens/stats.png" alt="Stats: milk and pumping charts" width="200"><br><sub>Stats</sub></td>
+    <td align="center"><img src="web/public/screens/settings.png" alt="Settings: choose what to track" width="200"><br><sub>Settings</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="web/public/screens/growth.png" alt="Growth on WHO centile curves" width="200"><br><sub>Growth</sub></td>
+    <td align="center"><img src="web/public/screens/milestones.png" alt="Milestones timeline grouped by age" width="200"><br><sub>Milestones</sub></td>
+    <td align="center"><img src="web/public/screens/weaning.png" alt="Weaning first-foods chart with allergens" width="200"><br><sub>Weaning</sub></td>
+  </tr>
+</table>
 
-Open `/?demo` (or `/?demo&tab=stats`) for a sample-data preview without
-signing in.
+## Features
 
-Two deliberate tradeoffs, written down so they aren't rediscovered later:
+**Logging**
+- One-tap logging for breastfeeds, bottles, solids, sleep, play and tummy time, pumping, wet and dirty nappies, medicine, mood and milestones.
+- Running timers for breastfeeds, sleep and play, with a reminder of which side was used last.
+- Bottles record breast milk, formula and how much was left over.
+- Backdate any entry, add notes, and edit or delete entries later.
+- Choose which activities to track and set your own night-time hours.
+- Installable as a home-screen app, with light and dark themes.
 
-- **The API returns display-shaped payloads** (labels, "Today", composed
-  strings) for this one client. A future native widget or a second locale
-  needs semantic fields — add a dedicated endpoint then rather than
-  reshaping these.
-- **Every request reads the whole Log tab**, so latency grows with history
-  (~11k rows/year). Fine for a long while; the fix when needed is a tail
-  window for `/api/home` (see `fetchState` in `server/sheets.js`).
+**Daily view**
+- A day summary with totals and a 24-hour strip of sleeps and feeds, with paging back through earlier days.
+- "Up next" suggestions for the next feed and nap.
+- An optional target-day plan of nap and feed times.
 
-## Local development
+**Insights**
+- **Stats:** milk, pumping and sleep-rhythm charts, a daily intake table, week-over-week trends and a night-stretch explorer, over any date range.
+- **Growth:** weight and length plotted on the WHO 0–24 month centile curves.
+- **Milestones:** a timeline of firsts, grouped by the baby's age.
+- **Weaning:** a first-foods chart of how often and how much each food was eaten, with allergen progress.
+
+**Sharing**
+- Invite a partner by email, or send any caregiver a single-use join link.
+- Caregivers don't need a Google account and can sign back in with a passkey.
+
+**Data ownership**
+- The family's Google Sheet is the only copy of the log, readable and editable by hand.
+- The server stores only accounts, sessions and encrypted Google tokens.
+
+## Quick start
+
+Requires Node 22+.
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars   # fill in (see below)
-npm run db:local                 # create the local D1 tables
-
-# two dev options:
-npm run dev:worker               # Worker on :8787 serving the built dist/ (run `npm run build` first)
-# — or, for fast client iteration with HMR —
-npm run dev:worker &             # API/auth on :8787
-npm run dev:web                  # Vite dev server on :5173, proxies /api + /auth to :8787
-
-npm run build                    # Vite → dist/ (what the Worker serves)
-npm test                         # unit tests: time format, view logic, validation, crypto, sheet writes
-npm run test:e2e                 # Playwright smoke: builds, boots the Worker, checks the demo views render
-npm run lint                     # ESLint (server + React client)
-npm run check                    # lint + tests (run before pushing)
+cp .dev.vars.example .dev.vars
+npm run db:local
+npm run dev
 ```
 
-Demo mode works with dummy `.dev.vars` values. For real sign-in locally you
-need, in the Google Cloud console (APIs & Services → Credentials):
+Open <http://localhost:8787/?demo> to explore with sample data. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the full development setup.
 
-- OAuth client: add redirect URI `http://localhost:8787/auth/callback` and
-  JS origin `http://localhost:8787`
-- the OAuth client **secret** in `.dev.vars` (code flow is server-side)
-- `TOKEN_ENC_KEY` from `openssl rand -base64 32`
+## Documentation
+
+- [Architecture](docs/architecture.md) — request flow, storage, sheet format, API
+- [Deployment](docs/deployment.md) — configuration, Cloudflare deploy, operations
+- [Contributing](CONTRIBUTING.md) — development setup, tests, pull requests
+
+## License
+
+See [LICENSE](LICENSE).

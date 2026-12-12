@@ -81,7 +81,7 @@ describe('cell parsing', () => {
   it('numbers are serials', () => {
     expect(cellToWallMs(43831)).toBe(Date.UTC(2020, 0, 1));
   });
-  it('legacy naive ISO strings still parse', () => {
+  it('naive ISO strings parse', () => {
     expect(cellToWallMs('2026-08-29T14:02')).toBe(Date.UTC(2026, 7, 29, 14, 2));
     expect(cellToWallMs('2026-08-29 14:02:30')).toBe(Date.UTC(2026, 7, 29, 14, 2, 30));
   });

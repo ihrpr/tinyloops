@@ -5,7 +5,7 @@
  *
  * Every time here is a wall ms (see time.js); `nowWall` comes from the
  * phone's clock via the request, so "today", elapsed times and day
- * boundaries mean exactly what they meant when this math ran on-device.
+ * boundaries follow the user's local time, not the server's.
  */
 
 import { dayStart, wallMsToIso, wallMsToDate, MS_PER_DAY, MS_PER_MIN } from './time.js';
@@ -58,7 +58,7 @@ export function fmtDay(w, nowWall) {
   const today = dayStart(nowWall);
   if (w >= today) return 'Today';
   if (w >= today - MS_PER_DAY) return 'Yesterday';
-  // history pages back years now — a bare "Sat 20 Sep" would be ambiguous
+  // the day pager spans years, so a bare "Sat 20 Sep" would be ambiguous
   const year = d(w).getUTCFullYear() !== d(nowWall).getUTCFullYear()
     ? ` ${d(w).getUTCFullYear()}` : '';
   return `${DAYS[d(w).getUTCDay()]} ${d(w).getUTCDate()} ${MONTHS[d(w).getUTCMonth()]}${year}`;
@@ -520,8 +520,8 @@ function summaryRows(events, s, en, assumedMl, nowWall, isToday) {
     (Math.min(e.endWall || nowWall, dayEnd, nowWall) - Math.max(e.startWall, s)) / MS_PER_MIN)));
 
   const rows = [];
-  // `k` is the icon key the client maps to its SVG set; emoji stays as a
-  // fallback for anything that still renders text.
+  // `k` is the icon key the client maps to its SVG set; `emoji` is the
+  // plain-text fallback.
   const pushRow = (k, emoji, label, ago, parts) => {
     const value = parts.filter(Boolean).join(' · ');
     if (!value && !ago) return;

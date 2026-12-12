@@ -179,8 +179,8 @@ describe('fetchState', () => {
   });
 });
 
-describe('leftover column (K) — added after launch, header-gated', () => {
-  const OLD_HEADER = ['id', 'type', 'start_time', 'end_time', 'duration_min',
+describe('leftover column (K) — optional, header-gated', () => {
+  const TEN_COLUMN_HEADER = ['id', 'type', 'start_time', 'end_time', 'duration_min',
     'side', 'amount_ml', 'notes', 'logged_by', 'formula_ml'];
   const bottle = { type: 'bottle', startWall: wall('2026-08-29T15:00'),
     amountMl: 80, formulaMl: 40, leftoverMl: 30 };
@@ -193,17 +193,17 @@ describe('leftover column (K) — added after launch, header-gated', () => {
     expect(fake.requests.filter((r) => r.op === 'put')).toHaveLength(0);
   });
 
-  it('heals the missing K1 header on an older sheet before the first leftover', async () => {
+  it('adds the missing K1 header on a 10-column sheet before the first leftover', async () => {
     const fake = new FakeSheets('s');
-    fake.tabs.Log[0] = OLD_HEADER.slice();
+    fake.tabs.Log[0] = TEN_COLUMN_HEADER.slice();
     await addEvent(makeCtx(fake), 's', bottle, 'me@x');
     expect(fake.tabs.Log[0][10]).toBe('leftover_ml');
     expect(fake.logRows()[0][10]).toBe(30);
   });
 
-  it('costs older sheets nothing until a leftover is actually logged', async () => {
+  it('leaves a 10-column sheet untouched until a leftover is logged', async () => {
     const fake = new FakeSheets('s');
-    fake.tabs.Log[0] = OLD_HEADER.slice();
+    fake.tabs.Log[0] = TEN_COLUMN_HEADER.slice();
     await addEvent(makeCtx(fake), 's',
       { type: 'feed', startWall: wall('2026-08-29T14:00'), side: 'L' }, 'me@x');
     expect(fake.tabs.Log[0]).toHaveLength(10); // header untouched
@@ -212,7 +212,7 @@ describe('leftover column (K) — added after launch, header-gated', () => {
 
   it("refuses the leftover when the family uses column K themselves", async () => {
     const fake = new FakeSheets('s');
-    fake.tabs.Log[0] = [...OLD_HEADER, 'our notes'];
+    fake.tabs.Log[0] = [...TEN_COLUMN_HEADER, 'our notes'];
     await expect(addEvent(makeCtx(fake), 's', bottle, 'me@x'))
       .rejects.toThrow(/column K/);
     expect(fake.logRows()).toHaveLength(0); // nothing appended
@@ -224,7 +224,7 @@ describe('leftover column (K) — added after launch, header-gated', () => {
     const fake = new FakeSheets('s', { log: [row] });
     expect((await fetchState(makeCtx(fake), 's')).events[0].leftoverMl).toBe(30);
     // the same cells under a family's own K header are ignored
-    fake.tabs.Log[0] = [...OLD_HEADER, 'our notes'];
+    fake.tabs.Log[0] = [...TEN_COLUMN_HEADER, 'our notes'];
     expect((await fetchState(makeCtx(fake), 's')).events[0].leftoverMl).toBeNull();
   });
 
@@ -281,7 +281,7 @@ describe('growth measurements', () => {
   const M = { dateWall: wall('2026-08-01T00:00'), weightKg: 5.42, heightCm: 58.5, notes: '' };
 
   it('creates the Growth tab (header + date format) on first write', async () => {
-    const fake = new FakeSheets('s'); // a sheet from before growth tracking
+    const fake = new FakeSheets('s'); // a sheet without a Growth tab
     const id = await addMeasurement(makeCtx(fake), 's', M, 'me@x');
     expect(fake.tabs.Growth[0]).toEqual(['id', 'date', 'weight_kg', 'height_cm', 'notes', 'logged_by']);
     const row = fake.growthRows()[0];

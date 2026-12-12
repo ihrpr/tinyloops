@@ -5,15 +5,14 @@
  *   Log:      one row per event, columns HEADERS below.
  *   Settings: key/value pairs shared by everyone using the sheet.
  *   Growth:   one row per measurement, columns GROWTH_HEADERS below
- *             (created lazily on sheets that predate growth tracking).
+ *             (optional: created by the first measurement if missing).
  *
  * All time handling goes through server/time.js (serials in, serials out —
  * never date strings). The spreadsheet is a shared, user-visible contract:
  * other clients may read and write the same tabs, so existing columns never
- * change meaning or order. Growing the row is allowed only append-only and
- * header-gated: leftover_ml (column K) postdates launch, so reads trust it
- * only under our K1 header and writes heal that header first — see
- * ensureLeftoverColumn.
+ * change meaning or order. New columns are only ever appended, and are
+ * header-gated: column K (leftover_ml) is optional, read only when K1 holds
+ * our header, and written only after ensureLeftoverColumn has set it.
  */
 
 import { accessToken, NeedsSignIn } from './auth.js';
@@ -23,9 +22,9 @@ import { WEIGHT_KG, HEIGHT_CM } from './validate.js';
 
 const API = 'https://sheets.googleapis.com/v4/spreadsheets';
 
-// Spreadsheet ids are validated to [\w-]{20,60} before they ever reach the
-// DB, so they're already URL-safe; encoding at every interpolation is
-// defense-in-depth so a future looser id can't inject path/query segments.
+// Spreadsheet ids are validated to [\w-]{20,60} before they reach the DB, so
+// they're already URL-safe; encoding every interpolation is defense-in-depth
+// against path/query injection should that validation ever loosen.
 const enc = (id) => encodeURIComponent(id);
 
 export const HEADERS = [
@@ -155,11 +154,11 @@ function rowToEvent(row, hasLeftover = false) {
  * Fetch the whole log and settings in one request.
  * Returns { events, settings } with events sorted newest first.
  *
- * Known ceiling: this reads the entire Log tab on every call, so latency
- * and payload grow linearly with history (~11k rows/year at newborn
- * logging rates). Fine for the first year+; if it ever hurts, read a tail
- * window for /api/home (probe the row count, fetch the last ~200 rows)
- * and keep the full read for stats only.
+ * Reads the entire Log tab, so latency and payload grow linearly with
+ * history (~11k rows/year at newborn logging rates). Fine for the first
+ * year or more; if it starts to hurt, read a tail window for /api/home
+ * (probe the row count, fetch the last ~200 rows) and keep the full read
+ * for stats only.
  */
 export async function fetchState(c, spreadsheetId) {
   const ranges = ['Log!A1:K', 'Settings!A1:B']
@@ -168,8 +167,8 @@ export async function fetchState(c, spreadsheetId) {
     `${API}/${enc(spreadsheetId)}/values:batchGet?${ranges}&valueRenderOption=UNFORMATTED_VALUE`);
   const [logRange, settingsRange] = res.valueRanges;
 
-  // the read starts at the header row: column K (leftover_ml) postdates
-  // launch, so whether it is ours is checked per sheet, never assumed
+  // the read includes the header row: column K (leftover_ml) is optional,
+  // so whether it is ours is checked per sheet, never assumed
   const logRows = logRange.values || [];
   const hasLeftover = ((logRows[0] || [])[10]) === 'leftover_ml';
   const events = logRows.slice(1)
@@ -205,11 +204,10 @@ function rowToMeasurement(row) {
 }
 
 /**
- * Growth measurements + settings in one request. Sheets created before
- * growth tracking have no Growth tab, which fails the whole batchGet —
- * fall back to Settings alone and report no measurements; the tab is
- * created lazily by the first write. A 'Growth' tab the user made
- * themselves (header row isn't ours) is left strictly alone: parsing its
+ * Growth measurements + settings in one request. A sheet without a Growth
+ * tab fails the whole batchGet, so fall back to Settings alone and report
+ * no measurements; the first write creates the tab. A 'Growth' tab the user
+ * made themselves (header row isn't ours) is left strictly alone: parsing its
  * columns as measurements would chart garbage, and its column-A values
  * would become live delete targets. Reads report it via `foreignGrowth`;
  * writes refuse in ensureGrowthTab.
@@ -328,14 +326,13 @@ async function getEvent(c, spreadsheetId, id) {
 }
 
 /**
- * Column K (leftover_ml) was added after launch, so older sheets lack its
- * header. Reads treat a missing or foreign K1 as "no leftovers" (see
- * fetchState), so the header must exist BEFORE the first leftover value
- * lands — this heals it, mirroring ensureGrowthTab: a crash after the
- * header write is repaired by simply running again, and a column K the
- * family uses for their own content is refused, never overwritten. Called
- * only when a leftover is actually being written, so every other write
- * costs older sheets nothing.
+ * Column K (leftover_ml) is optional: a 10-column Log tab has no K1 header,
+ * and reads treat a missing or foreign K1 as "no leftovers" (see
+ * fetchState). So the header must exist BEFORE the first leftover value
+ * lands. This writes it, idempotently like ensureGrowthTab, and refuses
+ * (never overwrites) a column K the family uses for their own content.
+ * Called only when a leftover is being written, so other writes cost no
+ * extra request.
  */
 async function ensureLeftoverColumn(c, spreadsheetId) {
   const res = await gapiFetch(c,
@@ -385,7 +382,7 @@ export async function addEvent(c, spreadsheetId, p, userEmail) {
   return id;
 }
 
-/** Close a running event at endWall (duration ≥ 1 minute, as before). */
+/** Close a running event at endWall; the recorded duration is at least 1 minute. */
 export async function stopEvent(c, spreadsheetId, id, endWall) {
   // getEvent verifies the id at the row; read its start before the guarded write
   const { event } = await getEvent(c, spreadsheetId, id);

@@ -1,7 +1,8 @@
 /**
  * Demo mode: ?demo serves the same view endpoints from generated sample
- * data, no sign-in and no sheet. Used for design review and headless
- * screenshots; the client blocks writes in demo mode, so only reads exist.
+ * data, with no sign-in and no sheet. Used for the public preview, design
+ * review and headless screenshots. Read-only: the router rejects non-GET
+ * requests.
  */
 
 import { DEFAULT_SETTINGS } from './sheets.js';

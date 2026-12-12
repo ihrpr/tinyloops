@@ -37,8 +37,8 @@ const app = new Hono();
 // Google Picker origins are enumerated explicitly rather than wildcarded:
 // it loads its bundle from apis.google.com/gstatic, lists files via XHR to
 // the googleapis hosts, renders in a docs.google.com iframe, and pulls
-// thumbnails from googleusercontent/gstatic. Kept as tight as the Picker
-// allows; verified against the connect-existing-sheet flow.
+// thumbnails from googleusercontent/gstatic. Any change here must be
+// checked against the "connect an existing sheet" flow.
 const CSP = [
   "default-src 'self'",
   "script-src 'self' https://apis.google.com https://accounts.google.com https://www.gstatic.com",

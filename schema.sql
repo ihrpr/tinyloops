@@ -1,10 +1,10 @@
--- Tinyloops D1 schema.
+-- Tinyloops D1 schema: the full current schema, used for new databases.
+-- Existing databases are upgraded with the files in migrations/.
 --
--- Deliberately tiny: baby data lives in each user's own Google Sheet, never
--- here. D1 holds only who the user is, their encrypted Google tokens, and
--- which spreadsheet is theirs. Shared preferences (breastfeed_ml,
--- enabled_types) live in the sheet's Settings tab, not here, so everyone
--- sharing the sheet sees the same values.
+-- Baby data lives in each family's own Google Sheet, never here. D1 holds
+-- accounts, sessions, encrypted Google tokens, which spreadsheet each user
+-- uses, and who has access to it. Shared preferences live in the sheet's
+-- Settings tab so everyone on the sheet sees the same values.
 
 CREATE TABLE IF NOT EXISTS users (
   id                   TEXT PRIMARY KEY,   -- Google "sub", or "guest:<uuid>"

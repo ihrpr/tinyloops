@@ -36,7 +36,7 @@ export function EditModal({ raw, types, run, onError, onClose, onToast }) {
     if (meta.timed) {
       if (numOrNull(dur) != null) p.durationMin = numOrNull(dur);
     } else if (raw.type === type && raw.durationMin != null) {
-      p.durationMin = raw.durationMin; // preserve legacy timed data
+      p.durationMin = raw.durationMin; // keep a duration the form can't show
     }
     if (type === 'bottle') {
       p.amountMl = numOrNull(bottleBm);

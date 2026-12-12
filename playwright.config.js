@@ -6,8 +6,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: 'test/e2e',
   webServer: {
-    // --host: with the custom-domain route in wrangler.toml, wrangler dev
-    // would otherwise present requests as https://tinyloops.app
+    // --host keeps wrangler dev local (see the [[routes]] note in wrangler.toml)
     command: 'npm run build && npx wrangler dev --port 8788 --host localhost:8788',
     url: 'http://127.0.0.1:8788/?demo',
     reuseExistingServer: false,

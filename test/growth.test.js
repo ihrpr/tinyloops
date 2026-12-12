@@ -97,8 +97,8 @@ describe('buildGrowth', () => {
 
   it('merges a grid-day measurement into the curve row — no duplicate x', () => {
     // duplicate x values give Recharts two tooltip ticks at one pixel and a
-    // dead zone on the dot (adversarial-review finding); birth day is always
-    // a grid day, so the birth weight is the guaranteed repro
+    // dead zone on the dot; birth day is always a grid day, so a birth
+    // weight always exercises the merge
     const g = buildGrowth([entry('a', '2026-05-01', 3.2)], PROFILE, NOW);
     const rows = g.charts.weight.data.filter((r) => r.x === 0);
     expect(rows).toHaveLength(1);

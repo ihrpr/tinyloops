@@ -1,13 +1,13 @@
 /**
- * The frozen sheet time format — the single place in the codebase that
- * understands how times are stored.
+ * The sheet time format: the single place in the codebase that understands
+ * how times are stored.
  *
  * Datetimes in the Log tab are native spreadsheet datetime cells: read with
  * UNFORMATTED_VALUE they arrive as day-serial numbers, and they are written
  * back as serial numbers with valueInputOption=RAW. Serial numbers are used
- * instead of date strings deliberately: strings go through Sheets'
- * locale-dependent parsing (dd/MM vs MM/dd), which is a proven way to
- * corrupt data. Never change this.
+ * instead of date strings because strings go through Sheets'
+ * locale-dependent parsing (dd/MM vs MM/dd) and silently corrupt dates.
+ * The format is part of the sheet contract and must not change.
  *
  * A serial is a timezone-naive wall-clock time (the Google Sheets
  * convention). Inside the server, wall-clock times are held as "wall ms":
@@ -70,9 +70,9 @@ export function isoToWallMs(v) {
   return ms;
 }
 
-/** A time cell's raw value → wall ms. Numbers are serials; legacy string
- *  cells (they should not exist, but rows have survived odd states before)
- *  are parsed as naive ISO; anything else is null. */
+/** A time cell's raw value → wall ms. Numbers are serials; strings (from
+ *  hand edits or other tools writing the sheet) are accepted only as naive
+ *  ISO; anything else is null. */
 export function cellToWallMs(v) {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return serialToWallMs(v);

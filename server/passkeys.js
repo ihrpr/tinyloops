@@ -1,7 +1,7 @@
 /**
  * Passkey (WebAuthn) sign-in — dependency-free, WebCrypto only.
  *
- * Why: a caregiver who joined by link has no Google account, and the
+ * A caregiver who joined by link has no Google account, and the
  * home-screen web app keeps its own cookie jar, so their join-link session
  * doesn't carry over. A passkey is OS-level (iCloud Keychain / Google
  * Password Manager), so it works across both — register once, sign back in

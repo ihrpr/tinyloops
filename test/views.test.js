@@ -504,7 +504,7 @@ describe('up next — the plan suggesting today’s next sleep or feed', () => {
 
   it('anchors the plan’s wake window to the real last wake-up', () => {
     const fed = [...base, ev('feed', '2026-08-29T13:10', { durationMin: 10, side: 'R' })];
-    // feeds are now covered until 15:55; the 14:45 nap is the closer one
+    // the next feed moves out to 15:55, so the 14:45 nap is now the closer one
     expect(today(fed)).toEqual([
       { type: 'feed', label: 'Feed', details: 'up next · in 1h 55m', time: '~15:55' },
       { type: 'sleep', label: 'Nap', details: 'up next · in 45m', time: '~14:45' },
@@ -595,7 +595,7 @@ describe('unfinished bottles (leftover_ml column)', () => {
       { amountMl: 80, formulaMl: 40, leftoverMl: 30 });
   });
 
-  it('a finished bottle reads exactly as before', () => {
+  it('a finished bottle shows its milk and formula amounts', () => {
     const h = buildHome([ev('bottle', '2026-08-29T11:00',
       { amountMl: 80, formulaMl: 40 })], SETTINGS, NOW);
     const today = h.summary.days[h.summary.days.length - 1];

@@ -44,7 +44,7 @@ test('demo stats view renders charts with actual bars', async ({ page }) => {
 
 test('demo growth view renders WHO curves, points and the table', async ({ page }) => {
   await page.goto('/growth?demo');
-  // five centile curves plus the baby's line, with dots on the measurements
+  // centile curves plus the baby's line, with dots on the measurements
   await expect(page.locator('.recharts-line').first()).toBeAttached();
   await expect(page.locator('.recharts-line-dot').first()).toBeAttached();
   await expect(page.getByRole('heading', { name: 'Weight (kg)' })).toBeVisible();

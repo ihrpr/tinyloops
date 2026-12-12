@@ -1,9 +1,9 @@
--- Caregiver join links: run once against the EXISTING production D1
--- (schema.sql already includes all of this for fresh installs).
+-- Adds guest caregivers (users.name, users.kind), join links and passkeys.
+-- Apply once to a database created from an earlier schema.sql; new databases
+-- get all of this from schema.sql directly.
 --
 --   npx wrangler d1 execute tinyloops --remote --file migrations/2026-09-caregivers.sql
---
--- (add --local to update the local dev database instead)
+--   (use --local instead of --remote for the local dev database)
 
 ALTER TABLE users ADD COLUMN name TEXT;
 ALTER TABLE users ADD COLUMN kind TEXT NOT NULL DEFAULT 'google';

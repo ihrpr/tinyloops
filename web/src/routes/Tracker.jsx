@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { api, DEMO } from '../api.js';
 import { useHome } from '../useHome.js';
 import { useDay } from '../useDay.js';
@@ -15,7 +15,6 @@ import { ShareModal } from '../components/ShareModal.jsx';
 import { ReauthBanner } from '../components/ReauthBanner.jsx';
 
 export function Tracker() {
-  useOutletContext(); // session (kept for parity; data comes from useHome)
   const { home, status, needsReauth, load, run } = useHome();
   const dayState = useDay(home);
   const showToast = useToast();

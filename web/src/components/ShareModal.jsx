@@ -5,7 +5,7 @@ import { api, DEMO } from '../api.js';
 // for anyone — a Google account attaches on opening it, and someone without
 // one joins as a named caregiver (their sheet access proxies through the
 // owner's credentials; see server/index.js). The modal also lists everyone
-// who has joined, with remove and sign-back-in actions, and keeps the old
+// who has joined, with remove and sign-back-in actions, and offers a partner
 // email invite as a secondary path. All strings in the list arrive
 // preformatted from the server.
 export function ShareModal({ onClose }) {

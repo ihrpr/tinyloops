@@ -9,7 +9,7 @@
  * Build a context with makeCtx(fake) and pass it where sheets.js wants `c`.
  */
 
-const A = 'ABCDEFGHIJK'; // column letters A–K (Log grew leftover_ml in K)
+const A = 'ABCDEFGHIJK'; // column letters A–K (K = leftover_ml)
 
 const colIdx = (letter) => A.indexOf(letter);
 
@@ -25,12 +25,12 @@ function parseRange(a1) {
 }
 
 export class FakeSheets {
-  // growth: null = the tab doesn't exist (a sheet from before growth
-  // tracking); [] or rows = it exists with those data rows
+  // growth: null = the sheet has no Growth tab; [] or rows = it exists with
+  // those data rows
   constructor(spreadsheetId, { log = [], settings = [], growth = null } = {}) {
     this.id = spreadsheetId;
-    // rows are arrays of up to 11 cells; row 1 is the header. Tests for the
-    // pre-leftover era overwrite tabs.Log[0] with the 10-column header.
+    // rows are arrays of up to 11 cells; row 1 is the header. Tests for
+    // 10-column Log tabs (no leftover_ml) overwrite tabs.Log[0].
     this.tabs = {
       Log: [['id', 'type', 'start_time', 'end_time', 'duration_min',
         'side', 'amount_ml', 'notes', 'logged_by', 'formula_ml', 'leftover_ml'], ...log],

@@ -17,8 +17,8 @@
   --shadow-lift: 0 2px 4px rgba(50, 60, 40, .08), 0 8px 22px rgba(50, 60, 40, .09);
   /* headings, numbers, brand — SF Rounded on Apple, falls back to system */
   --display: ui-rounded, -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", Roboto, sans-serif;
-  /* chart series — CVD-validated on the light card surface (lightness-stepped:
-     the formula orange relies on the value labels + table, same as before) */
+  /* chart series — CVD-validated on the light card surface (lightness-stepped;
+     formula orange is also identified by the value labels and table) */
   --s1: #4d80d2; /* breastfed */
   --s2: #2c5e3c; /* bottle milk */
   --s3: #dd9448; /* formula */

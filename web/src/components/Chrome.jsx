@@ -3,8 +3,8 @@ import { DEMO } from '../api.js';
 import { Mark, SlidersIcon } from './icons.jsx';
 
 // Shared tracker chrome: the topbar (brand, date, data link, settings) and
-// the Log/Stats tabs. `topDate`, `sheetUrl`, and `onSettings` are only
-// present on the Log view; Stats passes what it has.
+// the view tabs. Every prop is optional: the Log view passes `topDate`,
+// `sheetUrl` and `onSettings`; the other views pass what they have.
 export function Chrome({ topDate, sheetUrl, onSettings, children }) {
   return (
     <section id="view-app">

@@ -2,8 +2,9 @@ import {
   ResponsiveContainer, ComposedChart, Line, XAxis, YAxis, Tooltip, CartesianGrid,
 } from 'recharts';
 
-// One growth measure against the WHO reference: five centile curves in muted
-// ink (median emphasized), the baby's measurements as a warm line with dots.
+// One growth measure against the WHO reference: the server's centile curves
+// in muted ink (median emphasized), the baby's measurements as a warm line
+// with dots.
 // The server sends everything positioned — curve rows and measurement rows
 // share one x-sorted data array, so the tooltip and dots need no client math.
 function GrowthTooltip({ active, payload }) {
