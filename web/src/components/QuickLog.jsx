@@ -4,6 +4,8 @@ import { SideSeg, EatenSeg, SleepSeg, MoodSeg } from './SideSeg.jsx';
 import { IconChip } from './icons.jsx';
 
 const numOrNull = (v) => (v.trim() === '' ? null : Number(v));
+// the client twin of foodTokens in server/foods.js (web can't import server/)
+const splitFoods = (text) => text.split(',').map((t) => t.trim()).filter(Boolean);
 
 // The quick-log card: pick an activity, optionally set side/amounts/earlier,
 // and log it. The type grid, labels, and side suggestion come from the server
@@ -68,6 +70,35 @@ export function QuickLog({ home, run, onError, onLogged }) {
     });
   }
 
+  // A typed food joins the meal like a tapped chip. A name matching a chip
+  // (any casing) selects that chip, so "Egg" and the egg chip are one food.
+  // For solids the notes box is the draft of a typed food not yet added.
+  const chipByKey = new Map(home.solidFoods.map((f) => [f.name.toLowerCase(), f]));
+  const emojiOf = (name) => chipByKey.get(name.toLowerCase())?.emoji || home.foodFallbackEmoji;
+  function withFoods(prev, typed) {
+    const next = new Set(prev);
+    const keys = new Set([...prev].map((n) => n.toLowerCase()));
+    for (const t of typed) {
+      const key = t.toLowerCase();
+      if (!keys.has(key)) { keys.add(key); next.add(chipByKey.get(key)?.name || t); }
+    }
+    return next;
+  }
+  function addFoods(text) {
+    const typed = splitFoods(text);
+    if (typed.length) setFoods((prev) => withFoods(prev, typed));
+  }
+  function commitDraft() { addFoods(notes); setNotes(''); }
+  function onDraftChange(value) {
+    // typing (or pasting) a comma commits everything before it
+    const cut = value.lastIndexOf(',');
+    if (cut < 0) return setNotes(value);
+    addFoods(value.slice(0, cut));
+    setNotes(value.slice(cut + 1).trimStart());
+  }
+  // the meal as it would be logged: chips + typed foods (incl. the draft)
+  const meal = type === 'solid' ? withFoods(foods, splitFoods(notes)) : foods;
+
   function reset() {
     setSide(''); setSideTouched(false); setEaten('');
     setSleepKind(''); setSleepKindTouched(false); setMood('');
@@ -86,8 +117,8 @@ export function QuickLog({ home, run, onError, onLogged }) {
     }
     if (type === 'solid') {
       p.side = eaten;
-      // chips + anything typed → the same comma-separated food string
-      p.notes = [...foods, notes.trim()].filter(Boolean).join(', ');
+      // → the same comma-separated food string a hand-typed entry produces
+      p.notes = [...meal].join(', ');
     }
     if (type === 'bottle') {
       p.amountMl = numOrNull(bottleBm);
@@ -132,7 +163,10 @@ export function QuickLog({ home, run, onError, onLogged }) {
     }
   }
 
-  const goLabel = earlier ? 'Save' : (meta.timed ? 'Start ' + meta.label.toLowerCase() : 'Log now');
+  const goLabel = earlier ? 'Save'
+    : meta.timed ? 'Start ' + meta.label.toLowerCase()
+    : type === 'solid' && meal.size > 1 ? `Log meal · ${meal.size} foods`
+    : 'Log now';
 
   return (
     <div className="card">
@@ -211,6 +245,19 @@ export function QuickLog({ home, run, onError, onLogged }) {
 
       {type === 'solid' && (
         <>
+          {foods.size ? (
+            <div className="meal-tray" aria-label="Foods in this meal">
+              {[...foods].map((name) => (
+                <button key={name} type="button" className="food-chip on"
+                  title={`Remove ${name}`} onClick={() => toggleFood(name)}>
+                  <span aria-hidden="true">{emojiOf(name)}</span> {name}
+                  <span className="meal-x" aria-hidden="true">×</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="side-hint">Tap every food in the meal — or type your own below.</div>
+          )}
           <div className="food-chips">
             {(allFoods ? home.solidFoods : home.solidFoods.slice(0, 12))
               .map((f) => (
@@ -227,6 +274,15 @@ export function QuickLog({ home, run, onError, onLogged }) {
                 {allFoods ? 'less −' : 'more foods +'}
               </button>
             )}
+          </div>
+          <div className="food-add">
+            <input type="text" value={notes} enterKeyHint="done"
+              placeholder="Another food? e.g. hummus, oatcake"
+              aria-label="Add a food not in the list"
+              onChange={(e) => onDraftChange(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitDraft(); } }} />
+            <button type="button" className="secondary" disabled={!notes.trim()}
+              onClick={commitDraft}>Add</button>
           </div>
           <div className="side-hint">How much went down?</div>
           <EatenSeg value={eaten} onChange={setEaten} />
@@ -254,13 +310,12 @@ export function QuickLog({ home, run, onError, onLogged }) {
         </div>
       )}
 
-      <input type="text" value={notes}
-        placeholder={type === 'solid' ? 'Something else? e.g. mango'
-          : type === 'mood' ? 'What made it so? (optional)'
+      {type !== 'solid' && <input type="text" value={notes}
+        placeholder={type === 'mood' ? 'What made it so? (optional)'
           : type === 'med' ? 'Medicine & dose — e.g. Calpol 2.5 ml'
           : type === 'milestone' ? 'What happened? e.g. First smile'
           : 'Notes (optional)'}
-        onChange={(e) => setNotes(e.target.value)} />
+        onChange={(e) => setNotes(e.target.value)} />}
       <button id="goBtn" className="primary" disabled={busy} onClick={submit}>
         {busy ? 'Saving…' : goLabel}
       </button>

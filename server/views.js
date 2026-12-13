@@ -9,7 +9,7 @@
  */
 
 import { dayStart, wallMsToIso, wallMsToDate, MS_PER_DAY, MS_PER_MIN } from './time.js';
-import { foodTokens, foodChips, foodHistory } from './foods.js';
+import { foodTokens, foodChips, foodHistory, FALLBACK_EMOJI } from './foods.js';
 
 export const TYPES = {
   feed:   { label: 'Breastfeed',        short: 'Breast',  emoji: '🤱', timed: true },
@@ -493,6 +493,7 @@ export function buildHome(events, settings, nowWall) {
     },
     sideHint,
     solidFoods: en.has('solid') ? foodChips(events) : [],
+    foodFallbackEmoji: FALLBACK_EMOJI, // for foods typed into the quick-log
     medChips: en.has('med') ? medChips(events) : [],
     open,
     summary: buildSummary(events, settings, nowWall),

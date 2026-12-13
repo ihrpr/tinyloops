@@ -73,3 +73,19 @@ test('demo weaning view renders the first-foods chart', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /Vegetables/ })).toBeVisible();
   await expect(page.locator('.wn-food.tried').first()).toBeVisible();
 });
+
+test('solids quick-log builds a meal from chips and typed foods', async ({ page }) => {
+  await page.goto('/?demo');
+  await page.locator('.type-btn', { hasText: 'Solids' }).click();
+  await page.locator('.food-chips .food-chip', { hasText: 'egg' }).first().click();
+  const add = page.getByLabel('Add a food not in the list');
+  await add.fill('Avocado'); // matches a chip whatever the casing
+  await add.press('Enter');
+  await add.fill('oatcake, toast,'); // a comma commits each typed food
+  const tray = page.locator('.meal-tray');
+  await expect(tray.locator('.food-chip')).toHaveCount(4);
+  await expect(tray).toContainText('avocado');
+  await expect(page.getByRole('button', { name: 'Log meal · 4 foods' })).toBeVisible();
+  await tray.locator('.food-chip', { hasText: 'toast' }).click(); // tap to remove
+  await expect(tray.locator('.food-chip')).toHaveCount(3);
+});
