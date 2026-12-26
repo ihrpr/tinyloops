@@ -15,6 +15,7 @@ export const DEMO_SETTINGS = {
   // the demo family keeps a plan, so the target band shows in demo mode
   target_naps: '09:30-11:00, 14:00-15:30',
   target_feeds: '01:00, 04:00, 07:00, 10:00, 13:00, 16:00, 19:00, 22:00',
+  target_solids: '12:00',
 };
 
 // The sample set is fixed relative to the current day, so regenerating it on
@@ -87,12 +88,14 @@ function generateDemo(nowWall) {
     add('bottle', day * 24 + 9.5,
       { amountMl: 60, formulaMl: 30, leftoverMl: day % 4 === 2 ? 30 : null });
     // weaning began ~6 weeks ago: one solids meal a day, a new food every
-    // few days, sometimes paired with an old favourite
-    if (day < 42) {
+    // few days, sometimes paired with an old favourite. Anchored to the clock
+    // (~12:10, near the planned noon), so the day bands never show a 3am lunch
+    const lunch = dayStart(nowWall) - day * MS_PER_DAY + (12 + (day % 3) / 6) * h;
+    if (day < 42 && lunch <= nowWall) {
       const tried = FOODS.slice(0, Math.min(FOODS.length, Math.ceil((42 - day) / 3)));
       const main = tried[(42 - day) % tried.length];
       const extra = tried[(44 - day) % tried.length];
-      add('solid', day * 24 + 12.5, {
+      add('solid', (nowWall - lunch) / h, {
         side: ['taste', 'some', 'lots'][day % 3],
         notes: extra === main ? main : `${main}, ${extra}`,
       });

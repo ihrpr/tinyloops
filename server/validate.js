@@ -99,7 +99,7 @@ export function profileParams(body, nowWall) {
 
 /**
  * Validate + canonicalize the target-day plan from the settings form.
- * Returns { targetNaps, targetFeeds } as stored in the sheet — readable text
+ * Returns { targetNaps, targetFeeds, targetSolids } as stored in the sheet — readable text
  * ("08:30-10:00, 11:45-13:15" / "07:00, 10:00"), zero-padded and sorted;
  * '' = no plan. Strict on save (a typo gets a message naming the token) so
  * the stored strings are always clean; the read side stays lenient.
@@ -134,21 +134,24 @@ export function targetSchedule(body) {
     }
   }
 
-  const feedTokens = tokens(body.targetFeeds);
-  if (feedTokens.length > 16) {
-    throw new ValidationError("That's a lot of feeds — keep the plan to 16 or fewer.");
-  }
-  const feeds = feedTokens.map((t) => {
-    const min = hm(t);
-    if (min == null) {
-      throw new ValidationError(`Couldn't read "${t}" — write feed times as HH:MM, e.g. 07:00.`);
+  const times = (v, max, many, kind) => {
+    const list = tokens(v);
+    if (list.length > max) {
+      throw new ValidationError(`That's a lot of ${many} — keep the plan to ${max} or fewer.`);
     }
-    return min;
-  }).sort((x, y) => x - y);
+    return list.map((t) => {
+      const min = hm(t);
+      if (min == null) {
+        throw new ValidationError(`Couldn't read "${t}" — write ${kind} times as HH:MM, e.g. 07:00.`);
+      }
+      return min;
+    }).sort((x, y) => x - y).map(pad).join(', ');
+  };
 
   return {
     targetNaps: naps.map(([a, b]) => `${pad(a)}-${pad(b)}`).join(', '),
-    targetFeeds: feeds.map(pad).join(', '),
+    targetFeeds: times(body.targetFeeds, 16, 'feeds', 'feed'),
+    targetSolids: times(body.targetSolids, 6, 'solids', 'solids'),
   };
 }
 
@@ -158,7 +161,8 @@ export function targetSchedule(body) {
  * returned strings into the form. Naps budget ~25% of the awake day asleep
  * (what real nap timetables average out to) split into equal wake windows;
  * feeds spread evenly from wake-up to bedtime; the optional dream feed takes
- * one feed slot and lands 3 hours into the night. The result is a starting
+ * one feed slot and lands 3 hours into the night. Solids spread over the
+ * middle of the awake day, clear of wake-up and bedtime milk. The result is a starting
  * point in the same canonical text the form saves, ready to hand-tweak.
  */
 export function buildTargetPlan(q) {
@@ -171,9 +175,10 @@ export function buildTargetPlan(q) {
   };
   const naps = count(q.naps, 8, 'Naps');
   const feeds = count(q.feeds, 16, 'Feeds');
+  const solids = count(q.solids, 6, 'Solids');
   const dream = feeds > 0 && (q.dreamFeed === '1' || q.dreamFeed === true);
-  if (!naps && !feeds) {
-    throw new ValidationError('Add at least one nap or feed to build a plan.');
+  if (!naps && !feeds && !solids) {
+    throw new ValidationError('Add at least one nap, feed or solids meal to build a plan.');
   }
 
   // the awake day runs wake-up (night end) → bedtime (night start); the
@@ -241,11 +246,23 @@ export function buildTargetPlan(q) {
     placed.push(m);
   }
 
+  // solids: evenly spaced in awake time too, from about an hour after waking
+  // to an hour and a half before bed; a single meal lands mid-day
+  const first = Math.min(60, awake / 4);
+  const last = awake - Math.min(90, awake / 4);
+  const meals = [];
+  for (let i = 0; i < solids; i++) {
+    const m = r5(at(solids === 1 ? awake / 2 : first + (i * (last - first)) / (solids - 1)));
+    const nap = napSpans.find(([a, b]) => m > a && m < b);
+    meals.push(nap ? nap[1] : m);
+  }
+
   // canonicalize through the save-path validator, so the builder can never
   // hand the form something the form couldn't save
   return targetSchedule({
     targetNaps: napSpans.map(([a, b]) => `${pad(a)}-${pad(b)}`).join(', '),
     targetFeeds: placed.map(pad).join(', '),
+    targetSolids: meals.map(pad).join(', '),
   });
 }
 

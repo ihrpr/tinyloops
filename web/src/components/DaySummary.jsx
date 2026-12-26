@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { IconChip } from './icons.jsx';
-import { DayBand, TargetBand, Legend, hasNight } from './charts/Rhythm.jsx';
+import { DayBand, TargetBand, Legend, hasNight, hasSolids } from './charts/Rhythm.jsx';
 
 // The day-summary widget: one day drawn as a 24h line on top, the summary
 // rows below — the SAME layout for every day. Which day shows is owned by
@@ -70,7 +70,8 @@ export function DaySummary({ summary, day, nav, onEditNursing }) {
             )}
             {/* legend stays stable while paging: keyed to the shipped days */}
             <Legend now={false}
-              night={hasNight([...days, day]) || !!summary.target} />
+              night={hasNight([...days, day]) || !!summary.target}
+              solids={hasSolids([...days, day]) || !!summary.target?.solids.length} />
           </>
         )}
       </div>

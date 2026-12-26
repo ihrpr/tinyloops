@@ -17,7 +17,8 @@ function fmtHm(min) {
 // `night`: whether night-marked sleep appears in the accompanying chart —
 // families who never mark nights keep the single Sleep swatch. `now` is
 // off for the day summary, whose only line is the scrub marker.
-export function Legend({ night, now = true }) {
+// `solids` likewise: no swatch until a meal is logged or planned.
+export function Legend({ night, solids, now = true }) {
   return (
     <div className="rhythm-legend">
       {night ? (
@@ -29,6 +30,7 @@ export function Legend({ night, now = true }) {
         <span><i className="sw sleep" />Sleep</span>
       )}
       <span><i className="sw feed" />Feed</span>
+      {solids && <span><i className="sw solid" />Solids</span>}
       {now && <span><i className="sw now" />Now</span>}
     </div>
   );
@@ -41,11 +43,26 @@ const spanName = (sp) => (sp.night ? 'Night sleep' : 'Sleep');
 export const hasNight = (days) =>
   days.some((day) => day.spans.some((sp) => sp.night));
 
+/** True when any day has a solids meal to draw. */
+export const hasSolids = (days) => days.some((day) => day.solids.length > 0);
+
+// solids are diamonds, milk feeds are circles: told apart by shape as well as
+// colour, and both stay visible when a meal and a feed share a time
+function SolidMark({ x, y, r, strokeWidth, opacity, title }) {
+  return (
+    <path d={`M${x} ${y - r}L${x + r} ${y}L${x} ${y + r}L${x - r} ${y}Z`}
+      fill="var(--solid)" stroke="var(--card)" strokeWidth={strokeWidth}
+      strokeLinejoin="round" opacity={opacity}>
+      <title>{title}</title>
+    </path>
+  );
+}
+
 // ---- one day on a 24h line (the home summary widget) ----
 
 /** The family's planned day as a slim ghost strip: same 24h geometry as
- *  DayBand (rendered directly below it), so planned naps and feeds line up
- *  with the real ones. No axis text or now line — the band below carries
+ *  DayBand (rendered directly below it), so planned naps, feeds and solids
+ *  line up with the real ones. No axis text or now line — the band below carries
  *  those for both. */
 export function TargetBand({ target }) {
   const W = 380, H = 12, y = 2, x0 = 10, x1 = W - 10, Ht = 16;
@@ -53,7 +70,7 @@ export function TargetBand({ target }) {
   const naps = target.spans.filter((sp) => !sp.night).length;
   return (
     <svg className="target-band" viewBox={`0 0 ${W} ${Ht}`} role="img"
-      aria-label={`The plan: ${naps} naps and ${target.feeds.length} feeds on the same 24-hour line`}>
+      aria-label={`The plan: ${naps} naps, ${target.feeds.length} feeds and ${target.solids.length} solids meals on the same 24-hour line`}>
       {TICK_HOURS.map((h) => (
         <line key={h} x1={X(h * 60)} y1={0} x2={X(h * 60)} y2={Ht}
           stroke="var(--line)" strokeWidth="1" />
@@ -72,6 +89,10 @@ export function TargetBand({ target }) {
           <title>{`Planned feed ${fmtHm(m)}`}</title>
         </circle>
       ))}
+      {target.solids.map((m, i) => (
+        <SolidMark key={i} x={X(m)} y={y + H / 2} r={4.4} strokeWidth={1.2}
+          opacity=".7" title={`Planned solids ${fmtHm(m)}`} />
+      ))}
     </svg>
   );
 }
@@ -79,8 +100,8 @@ export function TargetBand({ target }) {
 export function DayBand({ day, nowMin, scrubMin, scrubText, onScrub }) {
   const W = 380, H = 26, y = 8, x0 = 10, x1 = W - 10, Ht = 58;
   const X = (min) => x0 + (min / MIN_DAY) * (x1 - x0);
-  const text = day.spans.length || day.feeds.length
-    ? `${day.spans.length} sleeps and ${day.feeds.length} feeds on a 24-hour line`
+  const text = day.spans.length || day.feeds.length || day.solids.length
+    ? `${day.spans.length} sleeps, ${day.feeds.length} feeds and ${day.solids.length} solids meals on a 24-hour line`
     : 'nothing logged';
   // scrubbing is direct manipulation: tap or drag anywhere on the band.
   // Pointer x → minutes-of-day; the parent owns snapping and state. The
@@ -138,6 +159,10 @@ export function DayBand({ day, nowMin, scrubMin, scrubText, onScrub }) {
           <title>{`Feed ${fmtHm(m)}`}</title>
         </circle>
       ))}
+      {day.solids.map((m, i) => (
+        <SolidMark key={i} x={X(m)} y={y + H / 2} r={6.4} strokeWidth={1.8}
+          title={`Solids ${fmtHm(m)}`} />
+      ))}
       {/* the scrub marker is the band's only line: it rides at Now until
           dragged (the readout below names its time) */}
       {scrubMin != null && (
@@ -167,7 +192,7 @@ function WeekBands({ days, nowMin, labelStep = 1 }) {
   const X = (min) => x0 + (min / MIN_DAY) * (x1 - x0);
   return (
     <svg className="rhythm-week" viewBox={`0 0 ${W} ${H}`} role="img"
-      aria-label={`Sleeps and feeds, one row per day, ${nDays} days`}>
+      aria-label={`Sleeps, feeds and solids, one row per day, ${nDays} days`}>
       {TICK_HOURS.map((h) => (
         <g key={h}>
           <line x1={X(h * 60)} y1={14} x2={X(h * 60)} y2={H - 8}
@@ -200,6 +225,10 @@ function WeekBands({ days, nowMin, labelStep = 1 }) {
                 <title>{`Feed ${fmtHm(m)}`}</title>
               </circle>
             ))}
+            {day.solids.map((m, j) => (
+              <SolidMark key={j} x={X(m)} y={y + rowH / 2} r={dotR * 1.3}
+                strokeWidth={dotR / 2.4} title={`Solids ${fmtHm(m)}`} />
+            ))}
             {day.today && (
               <line x1={X(nowMin)} y1={y - 3} x2={X(nowMin)} y2={y + rowH + 3}
                 stroke="var(--warm)" strokeWidth="2" strokeLinecap="round" />
@@ -225,7 +254,7 @@ export function Rhythm({ rhythm }) {
         <h3>Day by day</h3>
         <WeekBands days={rhythm.days} nowMin={rhythm.nowMin}
           labelStep={rhythm.labelStep} />
-        <Legend night={hasNight(rhythm.days)} />
+        <Legend night={hasNight(rhythm.days)} solids={hasSolids(rhythm.days)} />
       </div>
       {rhythm.tiles.length > 0 && (
         <div className="rhythm-tiles">

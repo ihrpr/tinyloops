@@ -67,7 +67,8 @@ order. The code's copy is `HEADERS` and `GROWTH_HEADERS` in `server/sheets.js`.
   feeds, `taste`/`some`/`lots` for solids, `night` (or blank for a nap) for
   sleeps, and `good`/`mixed`/`bad` for mood.
 - Settings keys: `breastfeed_ml`, `enabled_types`, `night_start`,
-  `night_end`, `target_naps`, `target_feeds`, `baby_birth_date`, `baby_sex`.
+  `night_end`, `target_naps`, `target_feeds`, `target_solids`,
+  `baby_birth_date`, `baby_sex`.
 - Some sheets have no `leftover_ml` column or no `Growth` tab. Reads treat
   these as absent. The first write that needs one adds it, and refuses if
   the cell or tab already holds the family's own content (see

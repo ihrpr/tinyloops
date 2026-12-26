@@ -107,28 +107,33 @@ function sleepSegments(events, start, end, nowWall, cat) {
   return segs.sort((x, y) => x.a - y.a);
 }
 
-/** Start minutes-of-day of feeds (breast + bottle) inside [start, end). */
-function feedMinutes(events, start, end) {
+/** Start minutes-of-day of the given event types inside [start, end). */
+function startMinutes(events, types, start, end) {
   return events
-    .filter((e) => (e.type === 'feed' || e.type === 'bottle') &&
+    .filter((e) => types.includes(e.type) &&
       e.startWall != null && e.startWall >= start && e.startWall < end)
     .map((e) => Math.round((e.startWall - start) / MS_PER_MIN))
     .sort((x, y) => x - y);
 }
 
-/** The drawable 24h shape of one day: sleep spans + feed-dot minutes. */
+/** Milk feeds (breast + bottle) and solids meals, as minutes-of-day. */
+const feedMinutes = (events, start, end) => startMinutes(events, ['feed', 'bottle'], start, end);
+const solidMinutes = (events, start, end) => startMinutes(events, ['solid'], start, end);
+
+/** The drawable 24h shape of one day: sleep spans + feed and solids minutes. */
 function dayShape(events, s, nowWall) {
   return {
     spans: sleepSegments(events, s, s + MS_PER_DAY, nowWall),
     feeds: feedMinutes(events, s, s + MS_PER_DAY),
+    solids: solidMinutes(events, s, s + MS_PER_DAY),
   };
 }
 
 /**
  * The family's target day, from the plan stored in Settings: planned naps
- * ("08:30-10:00, 11:45-13:15"), planned feed times ("07:00, 10:00, …") and
- * the existing night window as the night target. Same {spans, feeds} shape
- * the bands draw, so the plan renders with the day-band code. Null when no
+ * ("08:30-10:00, 11:45-13:15"), planned feed and solids times ("07:00,
+ * 10:00, …") and the existing night window as the night target. Same
+ * {spans, feeds, solids} shape the bands draw, so the plan renders with the day-band code. Null when no
  * plan is set. The cells are hand-editable text, so parsing is lenient:
  * junk tokens drop out rather than break the band.
  */
@@ -142,22 +147,25 @@ export function targetDay(settings) {
     if (a != null && b != null && b > a) naps.push({ a, b });
     if (naps.length >= 8) break;
   }
-  const feeds = [];
-  for (const t of String(settings.target_feeds || '').split(',')) {
-    const min = parseHm(t.trim(), null);
-    if (min != null) feeds.push(min);
-    if (feeds.length >= 16) break;
-  }
-  if (!naps.length && !feeds.length) return null;
+  const times = (cell, max) => String(cell || '').split(',')
+    .map((t) => parseHm(t.trim(), null))
+    .filter((min) => min != null)
+    .slice(0, max)
+    .sort((x, y) => x - y);
+  const feeds = times(settings.target_feeds, 16);
+  const solids = times(settings.target_solids, 6);
+  if (!naps.length && !feeds.length && !solids.length) return null;
   const nw = nightWindow(settings);
   const night = nw.startMin > nw.endMin // the usual: night crosses midnight
     ? [{ a: 0, b: nw.endMin, night: true }, { a: nw.startMin, b: 1440, night: true }]
     : [{ a: nw.startMin, b: nw.endMin, night: true }];
   return {
     spans: [...night, ...naps].sort((x, y) => x.a - y.a),
-    feeds: feeds.sort((x, y) => x - y),
+    feeds,
+    solids,
     napCount: naps.length,
     feedCount: feeds.length,
+    solidCount: solids.length,
   };
 }
 
@@ -183,6 +191,7 @@ function scrubPoints(events, s, assumedMl, nowWall) {
       est: e.type === 'feed', // breastfeeds make the total an estimate
     }))
     .sort((x, y) => x.min - y.min);
+  const solids = solidMinutes(events, s, s + MS_PER_DAY);
   const segs = sleepSegments(events, s, s + MS_PER_DAY, nowWall);
 
   const out = [];
@@ -198,13 +207,15 @@ function scrubPoints(events, s, assumedMl, nowWall) {
     const parts = [];
     if (ml) parts.push(`${est ? '≈' : ''}${ml}ml`);
     if (n) parts.push(`${n} feed${n === 1 ? '' : 's'}`);
+    const meals = solids.filter((min) => min <= m).length;
+    if (meals) parts.push(`${meals} meal${meals === 1 ? '' : 's'}`);
     if (sleepMin) parts.push(`${fmtMin(sleepMin)} asleep`);
     out.push(`By ${hm(m)} · ${parts.length ? parts.join(' · ') : 'nothing yet'}`);
   }
   return out;
 }
 
-/** 'Target: 2 of 4 naps · 5 of 7 feeds' — one day held against the plan.
+/** 'Target: 2 of 4 naps · 5 of 7 feeds · 1 of 2 meals' — one day held against the plan.
  *  Counts come from the drawn shape, so an open nap counts the moment it
  *  starts, exactly like the band shows it. */
 function planLine(shape, target) {
@@ -213,6 +224,7 @@ function planLine(shape, target) {
     parts.push(`${shape.spans.filter((sp) => !sp.night).length} of ${target.napCount} naps`);
   }
   if (target.feedCount) parts.push(`${shape.feeds.length} of ${target.feedCount} feeds`);
+  if (target.solidCount) parts.push(`${shape.solids.length} of ${target.solidCount} meal${target.solidCount === 1 ? '' : 's'}`);
   return 'Target: ' + parts.join(' · ');
 }
 
@@ -338,8 +350,8 @@ function dayEntries(events, s, nowWall) {
 }
 
 /**
- * The "up next" ghosts for today's list: the coming feed AND the coming
- * sleep, suggested from the plan's RHYTHM anchored to the day as it
+ * The "up next" ghosts for today's list: the coming feed, the coming solids
+ * meal AND the coming sleep, suggested from the plan's RHYTHM anchored to the day as it
  * actually went. Babies rarely follow the clock, so the plan's wake window
  * is measured from the real last wake-up and the plan's feed gap from the
  * real last feed — the suggestions drift with the day instead of nagging
@@ -373,6 +385,32 @@ function upNext(events, s, en, target, nw, nowWall) {
     }
   }
 
+  // solids: like feeds, the real last meal + the plan's gap to the next one.
+  // Meals belong to the daytime, so an overdue one goes quiet after bedtime
+  // (or after the last planned meal, should that be later); with none logged
+  // yet, a missed breakfast gives way to lunch once lunch is due
+  const meals = target.solids;
+  const bedtime = nw.startMin > nw.endMin ? nw.startMin : 1440;
+  const lastCall = Math.max(bedtime, ...meals);
+  if (en.has('solid') && meals.length && nowMin <= lastCall) {
+    const had = solidMinutes(events, s, nowWall + 1);
+    if (!had.length) {
+      const due = meals.filter((min) => min <= nowMin);
+      cands.push({ type: 'solid', label: 'Solids', min: due.length ? due[due.length - 1] : meals[0] });
+    } else if (had.length < meals.length) {
+      const last = had[had.length - 1];
+      let i = 0;
+      for (let j = 1; j < meals.length; j++) {
+        if (Math.abs(meals[j] - last) < Math.abs(meals[i] - last)) i = j;
+      }
+      // the last planned meal is already eaten → nothing more to suggest
+      if (meals[i + 1] != null) {
+        cands.push({ type: 'solid', label: 'Solids',
+          min: Math.min(last + meals[i + 1] - meals[i], lastCall) });
+      }
+    }
+  }
+
   // sleeps: the real last wake-up + the plan's wake window before the next
   // unmet nap; nothing while asleep, and once the naps are done (or the
   // next would land past bedtime) the night itself is the suggestion
@@ -395,9 +433,10 @@ function upNext(events, s, en, target, nw, nowWall) {
     else cands.push({ type: 'sleep', label: 'Night sleep', min: nw.startMin });
   }
 
+  const tieRank = { sleep: 0, solid: 1, feed: 2 };
   const rows = cands
     .filter((c) => c.min < 1440) // past midnight — tomorrow's business
-    .sort((a, b) => b.min - a.min || (a.type === 'feed' ? 1 : -1))
+    .sort((a, b) => b.min - a.min || tieRank[a.type] - tieRank[b.type])
     .map((c) => ({
       type: c.type, label: c.label,
       details: c.min <= nowMin ? 'up next · any time now'
@@ -488,8 +527,10 @@ export function buildHome(events, settings, nowWall) {
       // sizes — the builder's count boxes start from the current plan
       targetNaps: String(settings.target_naps || ''),
       targetFeeds: String(settings.target_feeds || ''),
+      targetSolids: String(settings.target_solids || ''),
       targetNapCount: plan ? plan.napCount : 0,
       targetFeedCount: plan ? plan.feedCount : 0,
+      targetSolidCount: plan ? plan.solidCount : 0,
     },
     sideHint,
     solidFoods: en.has('solid') ? foodChips(events) : [],
@@ -701,7 +742,7 @@ function buildSummary(events, settings, nowWall) {
     // client needs no clock arithmetic of its own
     scrubNow: Math.min(96, Math.round((nowWall - dayStartMs) / MS_PER_MIN / SCRUB_STEP)),
     // the plan is the same every day — shipped once, drawn above each day
-    target: target && { spans: target.spans, feeds: target.feeds },
+    target: target && { spans: target.spans, feeds: target.feeds, solids: target.solids },
     rows,
     note: en.has('feed') ? `1 breastfeed ≈ ${assumedMl}ml — tap to change` : null,
   };
@@ -902,14 +943,13 @@ export function buildRhythm(events, settings, nowWall, fromWall, toWall) {
       name: s === today ? 'Today'
         : n <= 7 ? DAYS[dd.getUTCDay()]
         : `${dd.getUTCDate()}/${dd.getUTCMonth() + 1}`,
-      spans: sleepSegments(events, s, s + MS_PER_DAY, nowWall),
-      feeds: feedMinutes(events, s, s + MS_PER_DAY),
+      ...dayShape(events, s, nowWall),
       today: s === today,
       mood: dayMood(events, s),
     });
   }
   // hide the bands when the picked range holds nothing to draw
-  const any = days.some((day) => day.spans.length || day.feeds.length);
+  const any = days.some((day) => day.spans.length || day.feeds.length || day.solids.length);
   if (!any) return { any: false };
   // label crowding control, same steps as the milk chart
   const labelStep = n <= 14 ? 1 : n <= 31 ? 2 : n <= 45 ? 5 : 10;

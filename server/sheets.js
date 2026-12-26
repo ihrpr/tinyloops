@@ -43,9 +43,10 @@ export const DEFAULT_SETTINGS = {
   night_start: '19:30',
   night_end: '07:30',
   // the target-day plan, drawn as a ghost band over the day summary: nap
-  // spans and feed times as readable text; empty = no plan
+  // spans, feed and solids times as readable text; empty = no plan
   target_naps: '',
   target_feeds: '',
+  target_solids: '',
 };
 
 export const sheetUrl = (spreadsheetId) =>

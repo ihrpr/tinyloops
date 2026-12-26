@@ -615,6 +615,8 @@ app.put('/api/settings', async (c) => {
     ['night_end', nightEnd],
     ['target_naps', target.targetNaps],
     ['target_feeds', target.targetFeeds],
+    // a tab still running an older build doesn't send solids: leave them be
+    ...(body.targetSolids === undefined ? [] : [['target_solids', target.targetSolids]]),
   ]);
   return c.json({ home: await freshHome(c) });
 });

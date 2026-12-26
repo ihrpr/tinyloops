@@ -36,7 +36,7 @@ family owns. Try it at **[tinyloops.app](https://tinyloops.app)**, or open the
 **Daily view**
 - A day summary with totals and a 24-hour strip of sleeps and feeds, with paging back through earlier days.
 - "Up next" suggestions for the next feed and nap.
-- An optional target-day plan of nap and feed times.
+- An optional target-day plan of nap, feed and solids times.
 
 **Insights**
 - **Stats:** milk, pumping and sleep-rhythm charts, a daily intake table, week-over-week trends and a night-stretch explorer, over any date range.

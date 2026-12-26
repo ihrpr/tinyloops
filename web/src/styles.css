@@ -22,6 +22,7 @@
   --s1: #4d80d2; /* breastfed */
   --s2: #2c5e3c; /* bottle milk */
   --s3: #dd9448; /* formula */
+  --solid: #8c4a7c;       /* solids marks on the day bands */
   --sleep-night: #274f30; /* night sleep bars — deeper fern than nap/--accent */
   --radius: 14px;
 }
@@ -45,6 +46,7 @@
     --s1: #96bdf2;
     --s2: #48865a;
     --s3: #f2bb52;
+    --solid: #d79ac8;
     --sleep-night: #558a61;
   }
 }
@@ -643,6 +645,7 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 .rhythm-legend .sw.sleep { width: 15px; height: 8px; border-radius: 2px; background: var(--accent); }
 .rhythm-legend .sw.night { width: 15px; height: 8px; border-radius: 2px; background: var(--sleep-night); }
 .rhythm-legend .sw.feed { width: 8px; height: 8px; border-radius: 99px; background: var(--warm); }
+.rhythm-legend .sw.solid { width: 8px; height: 8px; border-radius: 1px; background: var(--solid); transform: rotate(45deg); }
 .rhythm-legend .sw.now { width: 2.5px; height: 12px; border-radius: 2px; background: var(--warm); }
 /* the day strip on top of the Day summary card, one summary below it */
 .sum-day { padding: 0 0 8px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
@@ -690,7 +693,7 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 .night-range { display: flex; gap: 10px; }
 .night-range .f { flex: 1; margin-top: 0; }
 .night-range input { display: block; width: 100%; margin-top: 4px; }
-/* the plan builder: two counts + Build fill the plan fields below */
+/* the plan builder: three counts + Build fill the plan fields below */
 .plan-build { display: flex; gap: 10px; align-items: flex-end; }
 .plan-build .f { flex: 1; margin-top: 0; }
 .plan-build input { display: block; width: 100%; margin-top: 4px; }

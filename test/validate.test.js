@@ -171,15 +171,17 @@ describe('targetSchedule — the target-day plan', () => {
     expect(targetSchedule({
       targetNaps: '14:00-15:30,8:30 - 10:00',
       targetFeeds: '16:00, 7:00,  10:00',
+      targetSolids: '17:00,8:30',
     })).toEqual({
       targetNaps: '08:30-10:00, 14:00-15:30',
       targetFeeds: '07:00, 10:00, 16:00',
+      targetSolids: '08:30, 17:00',
     });
   });
   it('empty input means no plan', () => {
-    expect(targetSchedule({})).toEqual({ targetNaps: '', targetFeeds: '' });
+    expect(targetSchedule({})).toEqual({ targetNaps: '', targetFeeds: '', targetSolids: '' });
     expect(targetSchedule({ targetNaps: '  ', targetFeeds: '' }))
-      .toEqual({ targetNaps: '', targetFeeds: '' });
+      .toEqual({ targetNaps: '', targetFeeds: '', targetSolids: '' });
   });
   it('accepts an en-dash between nap times', () => {
     expect(targetSchedule({ targetNaps: '08:30–10:00' }).targetNaps).toBe('08:30-10:00');
@@ -188,6 +190,7 @@ describe('targetSchedule — the target-day plan', () => {
     expect(() => targetSchedule({ targetNaps: '8h30-10:00' })).toThrow(/"8h30-10:00"/);
     expect(() => targetSchedule({ targetFeeds: '25:00' })).toThrow(/"25:00"/);
     expect(() => targetSchedule({ targetFeeds: 'after lunch' })).toThrow(ValidationError);
+    expect(() => targetSchedule({ targetSolids: 'noon' })).toThrow(/"noon" — write solids times/);
   });
   it('rejects a backwards or overlapping nap', () => {
     expect(() => targetSchedule({ targetNaps: '10:00-08:30' })).toThrow(ValidationError);
@@ -199,6 +202,8 @@ describe('targetSchedule — the target-day plan', () => {
     expect(() => targetSchedule({ targetNaps: naps })).toThrow(/8 or fewer/);
     const feeds = Array.from({ length: 17 }, (_, i) => `${String(i).padStart(2, '0')}:00`).join(', ');
     expect(() => targetSchedule({ targetFeeds: feeds })).toThrow(/16 or fewer/);
+    expect(() => targetSchedule({ targetSolids: '7:00,8:00,9:00,10:00,11:00,12:00,13:00' }))
+      .toThrow(/6 or fewer/);
   });
 });
 
@@ -244,6 +249,21 @@ describe('buildTargetPlan — the plan builder', () => {
 
   it('a single nap gets the full 90 minutes, midday', () => {
     expect(buildTargetPlan({ naps: '1', feeds: '0' }).targetNaps).toBe('12:45-14:15');
+  });
+
+  it('spreads solids over the awake day, outside the naps', () => {
+    expect(buildTargetPlan({ solids: '1' }).targetSolids).toBe('13:30');
+    expect(buildTargetPlan({ solids: '3' }).targetSolids).toBe('08:30, 13:15, 18:00');
+    const p = buildTargetPlan({ naps: '3', feeds: '5', solids: '3' });
+    const naps = p.targetNaps.split(', ').map((t) => t.split('-'));
+    const meals = p.targetSolids.split(', ');
+    expect(meals).toHaveLength(3);
+    for (const m of meals) expect(naps.some(([a, b]) => m > a && m < b)).toBe(false);
+  });
+
+  it('plans no solids unless asked', () => {
+    expect(buildTargetPlan({ naps: '4', feeds: '8' }).targetSolids).toBe('');
+    expect(() => buildTargetPlan({ solids: '7' })).toThrow(/0 to 6/);
   });
 
   it('the result is already canonical — a round-trip changes nothing', () => {

@@ -91,6 +91,17 @@ test('solids quick-log builds a meal from chips and typed foods', async ({ page 
   await expect(tray.locator('.food-chip')).toHaveCount(3);
 });
 
+test('solids show in the day plan and the stats bands', async ({ page }) => {
+  await page.goto('/?demo');
+  await expect(page.locator('.plan-cap')).toContainText(/of 1 meal$/);
+  await expect(page.locator('.target-band')).toContainText('Planned solids 12:00');
+  await expect(page.locator('#summary .rhythm-legend')).toContainText('Solids');
+  await page.getByRole('button', { name: 'Previous day' }).click();
+  await expect(page.locator('.day-band')).toContainText('Solids');
+  await page.goto('/stats?demo');
+  await expect(page.locator('.rhythm-week')).toContainText('Solids');
+});
+
 test('the app runs under its CSP without violations', async ({ page }) => {
   const violations = [];
   page.on('console', (msg) => {

@@ -15,10 +15,13 @@ export function SettingsModal({ home, run, onError, onClose }) {
   const [nightEnd, setNightEnd] = useState(() => hm(home.settings.nightEndMin ?? 450));
   const [targetNaps, setTargetNaps] = useState(home.settings.targetNaps || '');
   const [targetFeeds, setTargetFeeds] = useState(home.settings.targetFeeds || '');
+  const [targetSolids, setTargetSolids] = useState(home.settings.targetSolids || '');
   // the plan builder: counts default to the current plan's sizes (echoed by
   // the server) so Build starts from what the family already does
   const [buildNaps, setBuildNaps] = useState(String(home.settings.targetNapCount || 4));
   const [buildFeeds, setBuildFeeds] = useState(String(home.settings.targetFeedCount || 8));
+  // no default meals: a baby who isn't weaning yet shouldn't get any planned
+  const [buildSolids, setBuildSolids] = useState(String(home.settings.targetSolidCount || 0));
   const [dreamFeed, setDreamFeed] = useState(false);
   const [building, setBuilding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -31,7 +34,7 @@ export function SettingsModal({ home, run, onError, onClose }) {
     });
   }
 
-  // the server spaces the day out and returns the two canonical strings;
+  // the server spaces the day out and returns the canonical strings;
   // this only drops them into the fields below for tweaking, then Save
   // stores them like hand-typed ones. A read, not a write — so it skips
   // `run` (the write path) and works in demo mode too.
@@ -39,10 +42,12 @@ export function SettingsModal({ home, run, onError, onClose }) {
     setBuilding(true);
     try {
       const q = new URLSearchParams({ naps: buildNaps || '0', feeds: buildFeeds || '0',
+        solids: buildSolids || '0',
         dreamFeed: dreamFeed ? '1' : '0', nightStart, nightEnd });
       const resp = await api(`/api/target-plan?${q}`);
       setTargetNaps(resp.targetNaps);
       setTargetFeeds(resp.targetFeeds);
+      setTargetSolids(resp.targetSolids);
     } catch (e) {
       onError(e.message); // the server's message names what to fix
     }
@@ -57,7 +62,7 @@ export function SettingsModal({ home, run, onError, onClose }) {
     const resp = await run(() => api('/api/settings', {
       method: 'PUT',
       body: { breastfeedMl: Number(ml), enabledTypes: [...selected], nightStart, nightEnd,
-        targetNaps, targetFeeds },
+        targetNaps, targetFeeds, targetSolids },
     }), onError);
     setBusy(false);
     if (resp) onClose();
@@ -90,6 +95,9 @@ export function SettingsModal({ home, run, onError, onClose }) {
           <label className="f">Feeds
             <input type="number" inputMode="numeric" min="0" max="16" value={buildFeeds}
               onChange={(e) => setBuildFeeds(e.target.value)} /></label>
+          <label className="f">Solids
+            <input type="number" inputMode="numeric" min="0" max="6" value={buildSolids}
+              onChange={(e) => setBuildSolids(e.target.value)} /></label>
           <button className="build-btn" disabled={building} onClick={buildPlan}>
             {building ? 'Building…' : 'Build'}</button>
         </div>
@@ -97,7 +105,7 @@ export function SettingsModal({ home, run, onError, onClose }) {
           <input type="checkbox" checked={dreamFeed}
             onChange={(e) => setDreamFeed(e.target.checked)} /> Include a dream feed
         </label>
-        <p className="muted hint">Build spaces that many naps and feeds evenly through
+        <p className="muted hint">Build spaces that many naps, feeds and solids meals evenly through
           the awake day (between the night times above); a dream feed lands about
           three hours after bedtime. Tweak the times below before saving.</p>
         <label className="f">Planned naps — start-end, comma-separated
@@ -106,9 +114,12 @@ export function SettingsModal({ home, run, onError, onClose }) {
         <label className="f">Planned feeds — times, comma-separated
           <input type="text" value={targetFeeds} placeholder="e.g. 07:00, 10:00, 13:15, 16:00"
             onChange={(e) => setTargetFeeds(e.target.value)} /></label>
+        <label className="f">Planned solids — times, comma-separated
+          <input type="text" value={targetSolids} placeholder="e.g. 08:30, 12:00, 17:00"
+            onChange={(e) => setTargetSolids(e.target.value)} /></label>
         <p className="muted hint">The plan is drawn above the day summary with how the
-          day compares, nap by nap and feed by feed. Night comes from the window
-          above. Leave both empty for no plan.</p>
+          day compares, nap by nap, feed by feed and meal by meal. Night comes from the
+          window above. Leave all three empty for no plan.</p>
         <div className="modal-sub">Show in quick log</div>
         <div className="type-grid">
           {home.types.map((t) => (

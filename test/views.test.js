@@ -563,6 +563,61 @@ describe('up next — the plan suggesting today’s next sleep or feed', () => {
   });
 });
 
+describe('solids in the day band and the plan', () => {
+  const PLAN = { ...SETTINGS, enabled_types: SETTINGS.enabled_types + ',solid',
+    target_solids: '17:00, 08:00, 12:00' };
+  const breakfast = ev('solid', '2026-08-29T08:20', { notes: 'porridge' });
+  const lunch = ev('solid', '2026-08-29T12:30', { notes: 'carrot' });
+  const today = (events, settings = PLAN, now = NOW) =>
+    buildHome(newestFirst(events), settings, now).summary.days.at(-1);
+  const at = (hm) => isoToWallMs(`2026-08-29T${hm}`);
+  const wet = ev('wet', '2026-08-28T10:00');
+
+  it('draws meals apart from milk feeds, on the day and in stats', () => {
+    const events = newestFirst([breakfast, lunch, ev('bottle', '2026-08-29T10:00', { amountMl: 90 })]);
+    const day = today(events);
+    expect(day.solids).toEqual([500, 750]);
+    expect(day.feeds).toEqual([600]);
+    const r = buildRhythm([lunch], PLAN, NOW, at('00:00'), at('00:00'));
+    expect(r.any).toBe(true); // a solids-only day still draws
+    expect(r.days[0].solids).toEqual([750]);
+  });
+
+  it('the scrubber counts meals', () => {
+    const { scrub } = today([breakfast, lunch]);
+    expect(scrub[36]).toBe('By 09:00 · 1 meal');
+    expect(scrub[56]).toBe('By 14:00 · 2 meals');
+  });
+
+  it('a solids-only plan ships a target, a count and the settings echo', () => {
+    const h = buildHome([lunch], PLAN, NOW);
+    expect(h.summary.target.solids).toEqual([480, 720, 1020]);
+    expect(h.summary.days.at(-1).plan).toBe('Target: 1 of 3 meals');
+    expect(h.settings.targetSolids).toBe('17:00, 08:00, 12:00');
+    expect(h.settings.targetSolidCount).toBe(3);
+  });
+
+  const nextMeal = (...args) => today(...args).upNext?.find((u) => u.type === 'solid');
+
+  it('suggests the next meal from the last real one', () => {
+    // lunch 12:30 + the plan's 5h gap to dinner
+    expect(nextMeal([breakfast, lunch])).toEqual({ type: 'solid', label: 'Solids',
+      details: 'up next · in 3h 30m', time: '~17:30' });
+  });
+
+  it('with no meal yet, suggests the first — or the latest one due', () => {
+    expect(nextMeal([wet], PLAN, at('07:00')).time).toBe('~08:00');
+    expect(nextMeal([wet], PLAN, at('12:10')).time).toBe('~12:00');
+  });
+
+  it('goes quiet after dinner, after bedtime, and when solids are hidden', () => {
+    const dinner = ev('solid', '2026-08-29T17:10');
+    expect(nextMeal([lunch, dinner], PLAN, at('18:00'))).toBeUndefined();
+    expect(nextMeal([lunch], PLAN, at('21:00'))).toBeUndefined();
+    expect(nextMeal([lunch], { ...PLAN, enabled_types: 'feed,sleep' })).toBeUndefined();
+  });
+});
+
 describe('unfinished bottles (leftover_ml column)', () => {
   const bottle = ev('bottle', '2026-08-29T11:00',
     { amountMl: 80, formulaMl: 40, leftoverMl: 30 });
