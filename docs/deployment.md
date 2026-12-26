@@ -14,6 +14,7 @@ Secrets are set with `wrangler secret put <NAME>` in production, and in
 | `GOOGLE_API_KEY`       | Browser API key, used only by the Google Picker                |
 | `GOOGLE_APP_ID`        | Google Cloud project number (used by the Picker and `drive.file` grants) |
 | `TOKEN_ENC_KEY`        | 32 random bytes, base64 (`openssl rand -base64 32`)            |
+| `TOKEN_ENC_KEYS_OLD`   | Optional. Retired `TOKEN_ENC_KEY` values, comma-separated, still accepted for decryption during a rotation |
 
 Google Cloud project setup:
 
@@ -45,6 +46,45 @@ npx wrangler d1 execute tinyloops --remote --file migrations/<file>.sql
 ```
 
 Any schema change goes into both `schema.sql` and a new migration file.
+Apply a migration **before** deploying the code that needs it.
+
+## Rotating `TOKEN_ENC_KEY`
+
+Stored Google tokens record which key sealed them, so the key can be
+rotated without signing anyone out:
+
+1. Generate a new key: `openssl rand -base64 32`.
+2. `wrangler secret put TOKEN_ENC_KEYS_OLD` with the current key (append it
+   to any value already there), then `wrangler secret put TOKEN_ENC_KEY`
+   with the new one.
+3. Each user's tokens are re-encrypted with the new key the next time they
+   are used. After a few weeks, sign out anyone who hasn't been back, then
+   delete `TOKEN_ENC_KEYS_OLD`. Do it in that order: a token sealed with a
+   key that is no longer configured fails every request with a 500 (it is
+   never silently wiped, see below).
+
+   ```sh
+   # the new key's id: first 8 hex chars of SHA-256 of the key bytes
+   KID=$(printf %s "$NEW_KEY" | base64 -d | shasum -a 256 | cut -c1-8)
+   npx wrangler d1 execute tinyloops --remote --command \
+     "UPDATE users SET refresh_token_enc = NULL, access_token_enc = NULL
+      WHERE refresh_token_enc IS NOT NULL AND refresh_token_enc NOT LIKE 'v2.$KID.%'"
+   npx wrangler secret delete TOKEN_ENC_KEYS_OLD
+   ```
+
+   Those users are asked to sign in again. Members of their trackers see
+   "ask the owner to sign in again" until they do.
+
+A missing or malformed key, or a token sealed with a key that is not
+configured, fails requests with a 500 and leaves stored tokens untouched.
+Fix the configuration and redeploy. If a key was compromised and you
+want to force everyone to sign in again, clear the tokens instead of
+leaving the old key out:
+
+```sh
+npx wrangler d1 execute tinyloops --remote \
+  --command "UPDATE users SET refresh_token_enc = NULL, access_token_enc = NULL"
+```
 
 ## Operations
 

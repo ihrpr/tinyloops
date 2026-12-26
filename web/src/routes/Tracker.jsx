@@ -53,6 +53,11 @@ export function Tracker() {
   }
   async function switchSheet() {
     if (DEMO) return demoBlock();
+    // leaving a sheet ends every membership that runs through this account
+    const warning = home.role === 'owner'
+      ? 'Switching sheets stops sharing this tracker: everyone you invited loses access. Continue?'
+      : 'You will leave this shared tracker and need a new invite to rejoin. Continue?';
+    if (!confirm(warning)) return;
     try { await api('/api/sheet', { method: 'DELETE' }); location.href = '/connect'; }
     catch (e) { err(e.message); }
   }
@@ -85,7 +90,11 @@ export function Tracker() {
             belong to the Google-signed-in family members */}
         {!home.guest && (
           <>
-            <button className="linkish" onClick={() => setShareOpen(true)}>Invite caregiver</button>
+            {/* caregivers who joined by link only log; inviting is for the
+                owner and partners (the server enforces this too) */}
+            {home.role !== 'caregiver' && (
+              <button className="linkish" onClick={() => setShareOpen(true)}>Invite caregiver</button>
+            )}
             <button className="linkish" onClick={switchSheet}>Switch sheet</button>
           </>
         )}
@@ -103,7 +112,7 @@ export function Tracker() {
         <SettingsModal home={home} run={wrappedRun}
           onError={err} onClose={() => setSettingsOpen(false)} />
       )}
-      {shareOpen && <ShareModal onClose={() => setShareOpen(false)} />}
+      {shareOpen && <ShareModal role={home.role} onClose={() => setShareOpen(false)} />}
     </Chrome>
   );
 }

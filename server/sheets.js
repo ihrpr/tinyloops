@@ -115,6 +115,7 @@ export async function gapiFetch(c, url, options = {}, isRetry = false) {
     }
     throw fail('Google Sheets is temporarily unavailable — please try again.');
   }
+  if (resp.status === 204) return {}; // e.g. Drive permission DELETE
   return resp.json();
 }
 
@@ -597,6 +598,21 @@ export async function shareSheet(c, spreadsheetId, email) {
         400: "Google didn't accept that email address — double-check it and try again.",
       },
     });
+}
+
+/** Take back the Drive access shareSheet granted: delete every non-owner
+ *  permission on the file for these emails. Runs with the sheet owner's
+ *  token. Returns how many permissions were removed. */
+export async function unshareSheet(c, spreadsheetId, emails) {
+  const targets = new Set(emails.map((e) => String(e || '').toLowerCase()).filter(Boolean));
+  if (!targets.size) return 0;
+  const base = `https://www.googleapis.com/drive/v3/files/${enc(spreadsheetId)}/permissions`;
+  const { permissions = [] } = await gapiFetch(c,
+    `${base}?fields=${encodeURIComponent('permissions(id,emailAddress,role)')}`);
+  const mine = permissions.filter((p) =>
+    p.role !== 'owner' && targets.has(String(p.emailAddress || '').toLowerCase()));
+  await Promise.all(mine.map((p) => gapiFetch(c, `${base}/${enc(p.id)}`, { method: 'DELETE' })));
+  return mine.length;
 }
 
 /** Create a fresh tracker spreadsheet in the user's Drive; returns its ID. */

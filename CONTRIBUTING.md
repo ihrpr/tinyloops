@@ -9,7 +9,7 @@ steps to reproduce and, if you can, a screenshot from demo mode.
 
 ## Development setup
 
-Requires Node 22 or newer.
+Requires Node 22.19 or newer (Node 24 LTS recommended).
 
 ```sh
 npm install

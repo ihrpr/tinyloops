@@ -35,13 +35,18 @@ const app = new Hono();
 // to our own origin. Blocks injected <script src>, and the exfiltration
 // channels an inline handler would use, as defense-in-depth behind escaping.
 // Google Picker origins are enumerated explicitly rather than wildcarded:
-// it loads its bundle from apis.google.com/gstatic, lists files via XHR to
+// it loads its bundle from apis.google.com only, lists files via XHR to
 // the googleapis hosts, renders in a docs.google.com iframe, and pulls
-// thumbnails from googleusercontent/gstatic. Any change here must be
-// checked against the "connect an existing sheet" flow.
+// thumbnails from googleusercontent/gstatic. script-src deliberately omits
+// accounts.google.com and www.gstatic.com: both host script gadgets (JSONP
+// endpoints, old AngularJS) that would turn any HTML injection into script
+// execution, and the Picker doesn't need either (checked by loading it in
+// Chromium under this policy). style-src keeps 'unsafe-inline' only because
+// the Picker injects a <style> element into our page. Any change here must
+// be checked against the "connect an existing sheet" flow.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+  "script-src 'self' https://apis.google.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https://*.googleusercontent.com https://ssl.gstatic.com https://www.gstatic.com",
   "connect-src 'self' https://www.googleapis.com https://content.googleapis.com https://docs.google.com",
@@ -62,10 +67,15 @@ app.use('*', async (c, next) => {
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   c.header('X-Frame-Options', 'DENY');
   c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  // API and auth responses are per-user and some carry live credentials
+  // (the Picker's access token): never store them in any cache
+  const { pathname, hostname } = new URL(c.req.url);
+  if (pathname.startsWith('/api/') || pathname.startsWith('/auth/')) {
+    c.header('Cache-Control', 'no-store');
+  }
   // HSTS only where TLS exists (never on http://localhost — a cached HSTS
   // entry there would break local dev in that browser for months)
-  const host = new URL(c.req.url).hostname;
-  if (host !== 'localhost' && host !== '127.0.0.1') {
+  if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
     c.header('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
   }
 });
@@ -122,6 +132,7 @@ async function freshHome(c) {
   const user = c.get('user');
   home.email = user.email;
   home.guest = user.kind === 'guest';
+  home.role = c.get('role');
   // guests have no Google account that could open the raw sheet
   home.sheetUrl = home.guest ? null : sheets.sheetUrl(user.sheet_id);
   return home;
@@ -129,8 +140,52 @@ async function freshHome(c) {
 
 const noSheet = (c) => c.json({ error: 'No tracker sheet connected yet.', code: 'no_sheet' }, 409);
 
+// ---------- rate limits ----------
+
+// Fixed-window counters in D1. Generous for a family's normal use, but they
+// stop one member (or a stolen session) from flooding the owner's sheet and
+// burning the owner's Google quota, and cap anonymous endpoints per IP.
+const LIMITS = {
+  writeMinute: { limit: 30, windowMs: 60_000 },
+  writeDay: { limit: 600, windowMs: MS_PER_DAY },
+  anonMinute: { limit: 20, windowMs: 60_000 },
+};
+
+/** Count one hit against each [key, limit] pair, in a single round trip;
+ *  true while every counter is within its limit. */
+async function withinLimits(c, checks) {
+  const db = c.env.DB;
+  const now = Date.now();
+  const results = await db.batch(checks.map(([key, { windowMs }]) => db.prepare(
+    `INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN window_start = excluded.window_start THEN count + 1 ELSE 1 END,
+       window_start = excluded.window_start
+     RETURNING count`)
+    .bind(key, now - (now % windowMs))));
+  const counts = results.map((r) => r.results[0].count);
+  // Opportunistically sweep counters idle for 2+ days — rarely, not on
+  // every fresh minute window (which for a family is nearly every write).
+  if (counts.includes(1) && Math.random() < 0.05) {
+    await db.prepare('DELETE FROM rate_limits WHERE window_start < ?')
+      .bind(now - 2 * MS_PER_DAY).run();
+  }
+  return counts.every((n, i) => n <= checks[i][1].limit);
+}
+
+const tooMany = (c) => c.json(
+  { error: 'Too many requests in a short time — please wait a moment and try again.' }, 429);
+
+/** Per-IP limit for endpoints that work without a session. */
+const anonLimit = async (c, next) => {
+  const ip = c.req.header('CF-Connecting-IP') || 'unknown';
+  if (!await withinLimits(c, [[`ip:${ip}`, LIMITS.anonMinute]])) return tooMany(c);
+  return next();
+};
+
 // ---------- auth ----------
 
+app.use('/auth/*', anonLimit);
 app.get('/auth/login', login);
 app.get('/auth/callback', callback);
 app.post('/auth/logout', logout);
@@ -162,6 +217,8 @@ async function liveJoinLink(c) {
      WHERE l.id = ? AND l.used_at IS NULL AND l.expires_at > ?`)
     .bind(await sha256Hex(code), Date.now()).first();
 }
+
+app.on('POST', '/api/join/*', anonLimit);
 
 const deadLink = (c) => c.json(
   { error: 'This invitation link is no longer valid — ask for a fresh one.' }, 404);
@@ -233,26 +290,17 @@ app.post('/api/join/:code', async (c) => {
          VALUES (?, '', ?, 'guest', ?, ?)`)
         .bind(userId, name, link.sheet_id, now),
     // the standing membership record requireSheet resolves to the owner's token
-    c.env.DB.prepare(
-      `INSERT INTO invites (id, inviter_id, email, sheet_id, created_at,
-       accepted_by, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .bind(crypto.randomUUID(), link.owner_id, user ? user.email.toLowerCase() : '',
-        link.sheet_id, now, userId, now),
+    membershipStmt(c.env.DB, {
+      inviterId: link.owner_id, email: user ? user.email : '', sheetId: link.sheet_id,
+      memberId: userId, role: 'caregiver', now,
+    }),
   ]);
 
-  if (user) {
-    // Best-effort: also share the raw sheet file with their Google account,
-    // as the email invite does. Failure never blocks joining — in-app access
-    // works through the token proxy regardless.
-    try {
-      const owner = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
-        .bind(link.owner_id).first();
-      c.set('tokenUser', owner);
-      await sheets.shareSheet(c, link.sheet_id, user.email);
-    } catch { /* in-app access unaffected */ }
-  } else {
-    await createSession(c, userId);
-  }
+  // A Google account joining by link is a caregiver: in-app access only.
+  // The raw file is deliberately NOT shared with it (unlike a partner's
+  // email invite): Drive access would let it pick the file itself and
+  // connect it with its own token, outside the caregiver role.
+  if (!user) await createSession(c, userId);
   return c.json({ ok: true });
 });
 
@@ -306,6 +354,17 @@ app.use('/api/*', async (c, next) => {
   return c.json({ error: 'Not available in demo mode.' }, 404);
 });
 
+// Per-user write limits (after the session middleware, so c.var.user is set).
+app.use('/api/*', async (c, next) => {
+  const user = c.get('user');
+  if (!user || ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) return next();
+  const ok = await withinLimits(c, [
+    [`w:m:${user.id}`, LIMITS.writeMinute],
+    [`w:d:${user.id}`, LIMITS.writeDay],
+  ]);
+  return ok ? next() : tooMany(c);
+});
+
 // Guard the sheet-backed routes so each handler can assume user.sheet_id.
 // Registered after the session middleware (so c.var.user is set) and NOT on
 // /api/me or /api/sheet* (they set/clear the sheet) or /api/picker-config.
@@ -320,11 +379,37 @@ const requireSheet = async (c, next) => {
   const user = c.get('user');
   if (!user.sheet_id) return noSheet(c);
   const inviter = await c.env.DB.prepare(
-    `SELECT u.* FROM invites i JOIN users u ON u.id = i.inviter_id
+    `SELECT u.*, i.role AS member_role FROM invites i JOIN users u ON u.id = i.inviter_id
      WHERE i.accepted_by = ? AND i.sheet_id = ?
      ORDER BY i.accepted_at DESC LIMIT 1`)
     .bind(user.id, user.sheet_id).first();
-  if (inviter && inviter.id !== user.id) c.set('tokenUser', inviter);
+  // The sheet owner is whoever reaches it with their own token (no
+  // membership row). Members get the role their invitation granted.
+  const via = inviter && inviter.id !== user.id ? inviter : null;
+  c.set('role', 'owner');
+  if (user.kind === 'guest' && !via) {
+    // a guest has no Google token of its own: without a live membership
+    // there's no tracker it can reach — never treat it as an owner
+    await removeMember(c, user, user.sheet_id);
+    return c.json({ error: 'This caregiver access has ended.' }, 401);
+  }
+  if (via) {
+    // A membership is only as live as the inviter's own connection: once
+    // they disconnect or switch away from this sheet, nobody may keep
+    // proxying through their Google token. (leaveStmts() removes such
+    // members; this is the backstop for any row it missed.)
+    if (via.sheet_id !== user.sheet_id) {
+      // finish the removal (so nobody is left stuck on a dead sheet) and
+      // send them to the connect screen
+      await removeMember(c, user, user.sheet_id);
+      return c.json({
+        error: "This tracker's owner has disconnected it — ask them for a new invite.",
+        code: 'no_sheet',
+      }, 409);
+    }
+    c.set('tokenUser', via);
+    c.set('role', via.member_role);
+  }
   await next();
 };
 app.use('/api/home', requireSheet);
@@ -355,6 +440,18 @@ app.use('/api/picker-config', notGuest);
 app.use('/api/caregivers', notGuest);
 app.use('/api/caregivers/*', notGuest);
 
+// Access management by role (set by requireSheet). Sharing the raw file and
+// removing or re-linking people is the owner's alone; a partner may also
+// invite new caregivers and see who has access; a caregiver who joined by
+// link — with or without a Google account — only logs.
+const OWNER_ONLY = 'Only the tracker’s owner can do this.';
+const allowRoles = (...roles) => async (c, next) => (roles.includes(c.get('role'))
+  ? next()
+  : c.json({ error: roles.includes('partner') ? 'Caregivers can’t manage access.' : OWNER_ONLY }, 403));
+app.use('/api/share', allowRoles('owner'));
+app.use('/api/caregivers', allowRoles('owner', 'partner'));
+app.use('/api/caregivers/*', allowRoles('owner', 'partner'));
+
 // ---------- passkey registration (any signed-in user, guests included) ----------
 
 app.post('/api/passkey/options', passkeys.registerOptions);
@@ -366,6 +463,7 @@ const INVITE_TTL_MS = 30 * MS_PER_DAY;
 
 /** Newest live (unaccepted, unexpired) invite addressed to this email. */
 function pendingInvite(c, email) {
+  if (!email) return null; // guests have no email to be invited by
   return c.env.DB.prepare(
     `SELECT i.*, u.email AS inviter_email FROM invites i
      JOIN users u ON u.id = i.inviter_id
@@ -535,9 +633,14 @@ app.post('/api/share', async (c) => {
   if (email.toLowerCase() === user.email.toLowerCase()) {
     throw new UserFacingError("That's your own account — enter your partner's email.");
   }
-  const pending = await c.env.DB.prepare(
-    'SELECT COUNT(*) AS n FROM invites WHERE inviter_id = ? AND accepted_by IS NULL')
-    .bind(user.id).first();
+  const [member, pending] = (await c.env.DB.batch([
+    c.env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE sheet_id = ? AND lower(email) = ?')
+      .bind(user.sheet_id, email.toLowerCase()),
+    c.env.DB.prepare(
+      'SELECT COUNT(*) AS n FROM invites WHERE inviter_id = ? AND accepted_by IS NULL')
+      .bind(user.id),
+  ])).map((r) => r.results[0]);
+  if (member.n) throw new UserFacingError('That account already has access to this tracker.');
   if (pending.n >= 10) {
     throw new UserFacingError('Too many open invitations — ask your partner to accept one first.');
   }
@@ -560,8 +663,8 @@ app.post('/api/share', async (c) => {
     'DELETE FROM invites WHERE inviter_id = ? AND email = ? AND accepted_by IS NULL')
     .bind(user.id, email.toLowerCase()).run();
   await c.env.DB.prepare(
-    `INSERT INTO invites (id, inviter_id, email, sheet_id, created_at)
-     VALUES (?, ?, ?, ?, ?)`)
+    `INSERT INTO invites (id, inviter_id, email, sheet_id, created_at, role)
+     VALUES (?, ?, ?, ?, ?, 'partner')`)
     .bind(crypto.randomUUID(), user.id, email.toLowerCase(), user.sheet_id, now).run();
   return c.json({ ok: true, driveShared });
 });
@@ -589,6 +692,8 @@ app.post('/api/caregivers/link', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   let guestId = null;
   if (body.guestId != null) {
+    // a sign-back-in link IS that guest's account — owner only
+    if (c.get('role') !== 'owner') return c.json({ error: OWNER_ONLY }, 403);
     // re-link: this link signs an existing guest caregiver back in (new
     // phone, lost session) instead of creating another account
     const guest = await c.env.DB.prepare(
@@ -599,23 +704,34 @@ app.post('/api/caregivers/link', async (c) => {
     guestId = guest.id;
   }
   const code = randomToken();
+  // created_by: who minted it, so removing that person kills their links too
   await c.env.DB.prepare(
-    `INSERT INTO join_links (id, owner_id, sheet_id, guest_id, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?)`)
-    .bind(await sha256Hex(code), owner.id, sheetId, guestId, now, now + JOIN_TTL_MS).run();
+    `INSERT INTO join_links (id, owner_id, created_by, sheet_id, guest_id, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .bind(await sha256Hex(code), owner.id, c.get('user').id, sheetId, guestId, now,
+      now + JOIN_TTL_MS).run();
   return c.json({ url: `${new URL(c.req.url).origin}/join/${code}` });
 });
 
 app.get('/api/caregivers', async (c) => {
   const user = c.get('user');
-  const rows = (await c.env.DB.prepare(
-    `SELECT u.id, u.kind, u.name, u.email, MAX(i.accepted_at) AS accepted_at,
-            (SELECT MAX(s.last_seen) FROM sessions s WHERE s.user_id = u.id) AS last_seen
-     FROM invites i JOIN users u ON u.id = i.accepted_by AND u.sheet_id = i.sheet_id
-     WHERE i.sheet_id = ?
-     GROUP BY u.id ORDER BY accepted_at`)
-    .bind(user.sheet_id).all()).results;
+  const db = c.env.DB;
   const now = Date.now();
+  const [{ results: rows }, { results: [open] }] = await db.batch([
+    db.prepare(
+      `SELECT u.id, u.kind, u.name, u.email, MAX(i.accepted_at) AS accepted_at,
+              (SELECT MAX(s.last_seen) FROM sessions s WHERE s.user_id = u.id) AS last_seen
+       FROM invites i JOIN users u ON u.id = i.accepted_by AND u.sheet_id = i.sheet_id
+       WHERE i.sheet_id = ?
+       GROUP BY u.id ORDER BY accepted_at`)
+      .bind(user.sheet_id),
+    db.prepare(
+      `SELECT (SELECT COUNT(*) FROM join_links
+               WHERE sheet_id = ? AND used_at IS NULL AND expires_at > ?) +
+              (SELECT COUNT(*) FROM invites
+               WHERE sheet_id = ? AND accepted_by IS NULL AND created_at > ?) AS n`)
+      .bind(user.sheet_id, now, user.sheet_id, now - INVITE_TTL_MS),
+  ]);
   const seen = (ms) => {
     if (ms == null) return 'never signed in';
     const d = Math.floor((now - ms) / MS_PER_DAY);
@@ -625,6 +741,7 @@ app.get('/api/caregivers', async (c) => {
   // is complete for an invited partner looking at it
   const owner = c.get('tokenUser') || user;
   return c.json({
+    openInvites: open.n,
     caregivers: [{
       id: owner.id,
       label: owner.name || owner.email,
@@ -642,30 +759,125 @@ app.get('/api/caregivers', async (c) => {
   });
 });
 
-app.delete('/api/caregivers/:id', async (c) => {
+/** An accepted membership: `memberId` reaches `sheetId` through
+ *  `inviterId`'s Google token, with `role`. */
+const membershipStmt = (db, { inviterId, email, sheetId, memberId, role, now }) => db.prepare(
+  `INSERT INTO invites (id, inviter_id, email, sheet_id, created_at, accepted_by, accepted_at, role)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+  .bind(crypto.randomUUID(), inviterId, email.toLowerCase(), sheetId, now, memberId, now, role);
+
+/** Statements revoking one member's access to sheetId: their membership
+ *  record and unused links they handed out, their sessions (unless
+ *  signOut is false), and for a guest (who exists only as a member of this
+ *  sheet) the account and every way back in. */
+function removalStmts(db, member, sheetId, { signOut = true } = {}) {
+  const stmts = [
+    ...(signOut ? [db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(member.id)] : []),
+    db.prepare('DELETE FROM invites WHERE sheet_id = ? AND accepted_by = ?')
+      .bind(sheetId, member.id),
+    // invite links they handed out but nobody has used yet
+    db.prepare('DELETE FROM join_links WHERE created_by = ? AND sheet_id = ? AND used_at IS NULL')
+      .bind(member.id, sheetId),
+  ];
+  if (member.kind === 'guest') {
+    stmts.push(
+      db.prepare('DELETE FROM join_links WHERE guest_id = ?').bind(member.id),
+      db.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(member.id),
+      db.prepare('DELETE FROM users WHERE id = ?').bind(member.id));
+  } else {
+    stmts.push(db.prepare('UPDATE users SET sheet_id = NULL WHERE id = ? AND sheet_id = ?')
+      .bind(member.id, sheetId));
+  }
+  return stmts;
+}
+
+const removeMember = (c, member, sheetId) =>
+  c.env.DB.batch(removalStmts(c.env.DB, member, sheetId));
+
+/** Statements for the user leaving their current sheet (disconnect, or
+ *  moving to `nextSheetId`). Everyone whose access runs through THIS
+ *  user's Google token loses it, and any open invitation or join link for
+ *  the sheet dies with it — otherwise they'd keep proxying through a token
+ *  whose owner can no longer even see them to revoke them. If the user was
+ *  themselves a member of someone else's sheet, they simply leave it.
+ *  Callers run these in one batch, with their own writes. */
+async function leaveStmts(c, user, nextSheetId = null) {
+  const db = c.env.DB;
+  const sheetId = user.sheet_id;
+  const moveTo = db.prepare('UPDATE users SET sheet_id = ? WHERE id = ?')
+    .bind(nextSheetId, user.id);
+  if (!sheetId) return [moveTo];
+  // (u.sheet_id = i.sheet_id: people who already moved on to their own
+  // tracker aren't members any more, and must not be signed out)
+  const members = (await db.prepare(
+    `SELECT DISTINCT u.* FROM invites i JOIN users u ON u.id = i.accepted_by
+     WHERE i.inviter_id = ? AND i.sheet_id = ? AND u.id != ? AND u.sheet_id = i.sheet_id`)
+    .bind(user.id, sheetId, user.id).all()).results;
+  return [
+    ...members.flatMap((m) => removalStmts(db, m, sheetId)),
+    // pending invites, plus stale rows of people who already moved on
+    db.prepare('DELETE FROM invites WHERE inviter_id = ? AND sheet_id = ?')
+      .bind(user.id, sheetId),
+    // unused links through this user's token
+    db.prepare('DELETE FROM join_links WHERE sheet_id = ? AND used_at IS NULL AND owner_id = ?')
+      .bind(sheetId, user.id),
+    ...removalStmts(db, user, sheetId, { signOut: false }),
+    moveTo,
+  ];
+}
+
+/** Best-effort: take back each email's Drive share of the sheet (with the
+ *  owner's own token). False if Google refused any of them. */
+async function revokeDrive(c, sheetId, emails) {
+  if (!emails.length) return true;
+  try {
+    await sheets.unshareSheet(c, sheetId, emails);
+    return true;
+  } catch (err) {
+    console.error('unshare failed', err.status);
+    return false;
+  }
+}
+
+app.delete('/api/caregivers/:id', allowRoles('owner'), async (c) => {
   const user = c.get('user');
   const id = c.req.param('id');
   if (id === user.id) throw new UserFacingError("You can't remove yourself.");
+  // u.sheet_id = i.sheet_id: someone who has since moved to their own
+  // tracker is no longer a member, and must not be signed out by us
   const member = await c.env.DB.prepare(
-    `SELECT u.* FROM invites i JOIN users u ON u.id = i.accepted_by
+    `SELECT u.* FROM invites i JOIN users u ON u.id = i.accepted_by AND u.sheet_id = i.sheet_id
      WHERE i.sheet_id = ? AND i.accepted_by = ? LIMIT 1`)
     .bind(user.sheet_id, id).first();
   if (!member) throw new UserFacingError('That person is not connected to this tracker.');
-  // revoke access immediately: no sessions, no membership record
-  await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
-  await c.env.DB.prepare('DELETE FROM invites WHERE sheet_id = ? AND accepted_by = ?')
-    .bind(user.sheet_id, id).run();
-  if (member.kind === 'guest') {
-    // guests exist only as members of this sheet — remove the account and
-    // every way back in (sign-back-in links, passkeys)
-    await c.env.DB.prepare('DELETE FROM join_links WHERE guest_id = ?').bind(id).run();
-    await c.env.DB.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(id).run();
-    await c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
-  } else {
-    await c.env.DB.prepare('UPDATE users SET sheet_id = NULL WHERE id = ? AND sheet_id = ?')
-      .bind(id, user.sheet_id).run();
-  }
-  return c.json({ ok: true });
+  await removeMember(c, member, user.sheet_id);
+  // Joining shared the raw file with their Google account too; take that
+  // back, or they could keep editing it in Google Sheets (and even connect
+  // it again with their own token).
+  const emails = member.kind !== 'guest' && member.email ? [member.email] : [];
+  return c.json({ ok: true, driveRevoked: await revokeDrive(c, user.sheet_id, emails) });
+});
+
+// Cancel every open invitation to this sheet: unused join links and
+// pending email invites (whose Drive share is taken back too).
+app.post('/api/caregivers/invites/cancel', allowRoles('owner'), async (c) => {
+  const user = c.get('user');
+  const db = c.env.DB;
+  // skip emails of people already on the sheet: their Drive access is
+  // part of their membership, not of the leftover invitation
+  const [{ results: pending }] = await db.batch([
+    db.prepare(
+      `SELECT DISTINCT i.email FROM invites i
+       WHERE i.sheet_id = ? AND i.accepted_by IS NULL AND NOT EXISTS
+         (SELECT 1 FROM users u WHERE u.sheet_id = i.sheet_id AND lower(u.email) = i.email)`)
+      .bind(user.sheet_id),
+    db.prepare('DELETE FROM join_links WHERE sheet_id = ? AND used_at IS NULL')
+      .bind(user.sheet_id),
+    db.prepare('DELETE FROM invites WHERE sheet_id = ? AND accepted_by IS NULL')
+      .bind(user.sheet_id),
+  ]);
+  const driveRevoked = await revokeDrive(c, user.sheet_id, pending.map((p) => p.email));
+  return c.json({ ok: true, driveRevoked });
 });
 
 app.post('/api/invite/accept', async (c) => {
@@ -679,11 +891,21 @@ app.post('/api/invite/accept', async (c) => {
       user.email + ', or pick the shared sheet below.');
   }
   const now = Date.now();
-  await c.env.DB.prepare(
-    'UPDATE invites SET accepted_by = ?, accepted_at = ? WHERE id = ? AND accepted_by IS NULL')
-    .bind(user.id, now, invite.id).run();
-  await c.env.DB.prepare('UPDATE users SET sheet_id = ? WHERE id = ?')
-    .bind(invite.sheet_id, user.id).run();
+  // One batch, and the sheet is only set if THIS request claimed the
+  // invite: otherwise a replaced or already-accepted invite would leave the
+  // user on the sheet with no membership record behind it.
+  const [claimed] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      'UPDATE invites SET accepted_by = ?, accepted_at = ? WHERE id = ? AND accepted_by IS NULL')
+      .bind(user.id, now, invite.id),
+    c.env.DB.prepare(
+      `UPDATE users SET sheet_id = ? WHERE id = ? AND EXISTS
+       (SELECT 1 FROM invites WHERE id = ? AND accepted_by = ? AND accepted_at = ?)`)
+      .bind(invite.sheet_id, user.id, invite.id, user.id, now),
+  ]);
+  if (!claimed.meta.changes) {
+    throw new UserFacingError('That invitation is no longer open — ask for a new one.');
+  }
   return c.json({ ok: true });
 });
 
@@ -692,9 +914,9 @@ app.post('/api/invite/accept', async (c) => {
 app.post('/api/sheet', async (c) => {
   const user = c.get('user');
   const id = await sheets.createTrackerSheet(c);
-  await c.env.DB.prepare('UPDATE users SET sheet_id = ? WHERE id = ?')
-    .bind(id, user.id).run();
+  await c.env.DB.batch(await leaveStmts(c, user, id));
   user.sheet_id = id;
+  c.set('role', 'owner'); // a sheet this user just created
   return c.json({ home: await freshHome(c) });
 });
 
@@ -712,16 +934,34 @@ app.put('/api/sheet', async (c) => {
         'Pick the one shared with you, or create a new one instead.',
     }, 422);
   }
-  await c.env.DB.prepare('UPDATE users SET sheet_id = ? WHERE id = ?')
-    .bind(spreadsheetId, user.id).run();
+  // reconnecting the very same sheet changes nothing — keep its members
+  if (user.sheet_id === spreadsheetId) return c.json({ home: await freshHome(c) });
+  // Ownership is first come: if someone already owns this file in
+  // tinyloops (reaches it with their own token), picking it — possible
+  // because they shared it on Drive — joins it as their partner. Never as a
+  // second owner: a member could otherwise leave, re-pick the file and come
+  // back with the power to manage everyone else's access.
+  const owner = await c.env.DB.prepare(
+    `SELECT u.* FROM users u
+     WHERE u.sheet_id = ? AND u.id != ? AND u.kind = 'google'
+       AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.accepted_by = u.id AND i.sheet_id = u.sheet_id)
+     ORDER BY u.created_at LIMIT 1`)
+    .bind(spreadsheetId, user.id).first();
+  await c.env.DB.batch([
+    ...await leaveStmts(c, user, spreadsheetId),
+    ...(owner ? [membershipStmt(c.env.DB, {
+      inviterId: owner.id, email: user.email, sheetId: spreadsheetId,
+      memberId: user.id, role: 'partner', now: Date.now(),
+    })] : []),
+  ]);
   user.sheet_id = spreadsheetId;
+  if (owner) c.set('tokenUser', owner);
+  c.set('role', owner ? 'partner' : 'owner');
   return c.json({ home: await freshHome(c) });
 });
 
 app.delete('/api/sheet', async (c) => {
-  const user = c.get('user');
-  await c.env.DB.prepare('UPDATE users SET sheet_id = NULL WHERE id = ?')
-    .bind(user.id).run();
+  await c.env.DB.batch(await leaveStmts(c, c.get('user')));
   return c.json({ ok: true });
 });
 

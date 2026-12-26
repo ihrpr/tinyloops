@@ -54,7 +54,7 @@ family owns. Try it at **[tinyloops.app](https://tinyloops.app)**, or open the
 
 ## Quick start
 
-Requires Node 22+.
+Requires Node 22.19+ (Node 24 LTS recommended).
 
 ```sh
 npm install

@@ -8,8 +8,13 @@ import { api, DEMO } from '../api.js';
 // who has joined, with remove and sign-back-in actions, and offers a partner
 // email invite as a secondary path. All strings in the list arrive
 // preformatted from the server.
-export function ShareModal({ onClose }) {
+export function ShareModal({ role, onClose }) {
   const [caregivers, setCaregivers] = useState(null);
+  // only the sheet owner may remove people, re-link guests or share the raw
+  // file; a partner can still create new invite links
+  const canManage = DEMO || role === 'owner';
+  const [openInvites, setOpenInvites] = useState(0);
+  const [notice, setNotice] = useState('');
   const [link, setLink] = useState('');      // freshly minted invite link
   const [linkFor, setLinkFor] = useState(''); // set when it re-links a guest
   const [copied, setCopied] = useState(false);
@@ -26,7 +31,10 @@ export function ShareModal({ onClose }) {
   useEffect(() => {
     if (DEMO) { setCaregivers([]); return; }
     api('/api/caregivers')
-      .then((r) => setCaregivers(r.caregivers))
+      .then((r) => {
+        setCaregivers(r.caregivers);
+        setOpenInvites(r.openInvites || 0);
+      })
       .catch((err) => setError(err.message));
   }, []);
 
@@ -40,6 +48,7 @@ export function ShareModal({ onClose }) {
         method: 'POST', body: guestId ? { guestId } : {},
       });
       setLink(r.url);
+      setOpenInvites((n) => n + 1);
       setLinkFor(guestId ? caregivers.find((x) => x.id === guestId)?.label || '' : '');
     } catch (err) {
       setError(err.message);
@@ -62,8 +71,31 @@ export function ShareModal({ onClose }) {
     setBusy(true);
     setError('');
     try {
-      await api(`/api/caregivers/${encodeURIComponent(cg.id)}`, { method: 'DELETE' });
+      const r = await api(`/api/caregivers/${encodeURIComponent(cg.id)}`, { method: 'DELETE' });
       setCaregivers((prev) => prev.filter((x) => x.id !== cg.id));
+      if (r.driveRevoked === false) {
+        setNotice(`${cg.label} can no longer use tinyloops, but Google wouldn’t remove ` +
+          'their access to the spreadsheet itself — remove it under Share in Google Sheets.');
+      }
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  }
+
+  async function cancelInvites() {
+    if (demoBlock()) return;
+    if (!confirm('Cancel all unused invite links and pending email invitations?')) return;
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api('/api/caregivers/invites/cancel', { method: 'POST', body: {} });
+      setOpenInvites(0);
+      setLink('');
+      if (r.driveRevoked === false) {
+        setNotice('Invitations cancelled, but Google wouldn’t remove spreadsheet access ' +
+          'for every invited email — check Share in Google Sheets.');
+      }
     } catch (err) {
       setError(err.message);
     }
@@ -121,11 +153,11 @@ export function ShareModal({ onClose }) {
                   <b>{cg.label}{cg.self ? ' (you)' : ''}</b>
                   <span className="muted">{cg.sub}</span>
                 </div>
-                {cg.guest && (
+                {canManage && cg.guest && (
                   <button className="linkish" disabled={busy} title="A one-tap link that signs them back in on a new device"
                     onClick={() => makeLink(cg.id)}>Sign-in link</button>
                 )}
-                {!cg.self && !cg.owner && (
+                {canManage && !cg.self && !cg.owner && (
                   <button className="linkish danger" disabled={busy}
                     onClick={() => remove(cg)}>Remove</button>
                 )}
@@ -134,7 +166,7 @@ export function ShareModal({ onClose }) {
           </>
         )}
 
-        <details className="email-invite">
+        {canManage && <details className="email-invite">
           <summary>Invite by Google email instead</summary>
           {sent ? (
             <p className="muted hint">Invitation sent — ask <b>{email}</b> to open
@@ -155,8 +187,18 @@ export function ShareModal({ onClose }) {
               </button>
             </>
           )}
-        </details>
+        </details>}
 
+        {canManage && openInvites > 0 && (
+          <p className="muted hint">
+            {openInvites === 1 ? '1 invitation is' : `${openInvites} invitations are`} still open.{' '}
+            <button className="linkish danger" disabled={busy} onClick={cancelInvites}>
+              Cancel them
+            </button>
+          </p>
+        )}
+
+        {notice && <p className="status">{notice}</p>}
         {error && <p className="status error">{error}</p>}
         <div className="modal-actions">
           <button className="save" onClick={onClose}>Done</button>

@@ -37,10 +37,10 @@ const TOKEN_EXPIRY_SKEW_S = 60;               // treat tokens as expiring this e
 
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 export const b64dec = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export function randomToken() {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return hex(crypto.getRandomValues(new Uint8Array(32)));
 }
 
 /** Decode a JWT's payload (no signature check — see callback). Returns the
@@ -57,7 +57,7 @@ function decodeJwtPayload(jwt) {
 
 export async function sha256Hex(s) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return hex(digest);
 }
 
 /** base64url(SHA-256(s)) — the S256 PKCE code challenge. */
@@ -66,15 +66,106 @@ async function sha256B64Url(s) {
   return b64(digest).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function encKey(env) {
-  const raw = b64dec(env.TOKEN_ENC_KEY);
-  if (raw.length !== 32) {
-    // Fail loudly on a misconfigured key rather than silently running
-    // AES-128 (importKey also accepts 16/24 bytes).
-    throw new Error('TOKEN_ENC_KEY must be 32 bytes (base64 of `openssl rand -base64 32`)');
+// ---------- token encryption ----------
+//
+// Stored Google tokens are AES-256-GCM encrypted. Format (v2):
+//   v2.<kid>.<base64(iv ‖ ciphertext ‖ tag)>
+// - kid: first 8 hex chars of SHA-256(key), naming the key that sealed it,
+//   so TOKEN_ENC_KEY can be rotated: the new key encrypts, and keys listed
+//   in TOKEN_ENC_KEYS_OLD (comma-separated) still decrypt. Anything read
+//   with an old key (or in the legacy format) is re-sealed with the current
+//   key on use; once that has happened for everyone, drop the old key.
+// - AAD binds each blob to its user and kind ('refresh' | 'access'), so a
+//   ciphertext copied into another user's row or column won't decrypt.
+// Legacy blobs (plain base64, no AAD) from before v2 are still read.
+
+const keyCache = new Map(); // base64 key → Promise<{ kid, key }>
+
+function importTokenKey(b64key) {
+  let entry = keyCache.get(b64key);
+  if (!entry) {
+    entry = (async () => {
+      if (!b64key) throw new Error('TOKEN_ENC_KEY is not set');
+      const raw = b64dec(b64key);
+      if (raw.length !== 32) {
+        // Fail loudly on a misconfigured key rather than silently running
+        // AES-128 (importKey also accepts 16/24 bytes).
+        throw new Error('TOKEN_ENC_KEY must be 32 bytes (base64 of `openssl rand -base64 32`)');
+      }
+      const kid = hex((await crypto.subtle.digest('SHA-256', raw)).slice(0, 4));
+      const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+      return { kid, key };
+    })();
+    keyCache.set(b64key, entry);
+    entry.catch(() => keyCache.delete(b64key));
   }
-  return crypto.subtle.importKey(
-    'raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return entry;
+}
+
+/** The current key plus any retired ones; throws on any malformed key. */
+async function tokenKeys(env) {
+  const current = await importTokenKey(env.TOKEN_ENC_KEY);
+  const old = await Promise.all(String(env.TOKEN_ENC_KEYS_OLD || '')
+    .split(',').map((k) => k.trim()).filter(Boolean).map(importTokenKey));
+  return { current, all: [current, ...old] };
+}
+
+function tokenAad(binding) {
+  if (!binding?.userId || !['refresh', 'access'].includes(binding.kind)) {
+    throw new Error('encrypted tokens must be bound to { userId, kind }');
+  }
+  return new TextEncoder().encode(`tinyloops:${binding.kind}:${binding.userId}`);
+}
+
+async function openBlob(key, packed, aad) {
+  const buf = b64dec(packed);
+  const params = { name: 'AES-GCM', iv: buf.slice(0, 12) };
+  if (aad) params.additionalData = aad;
+  return new TextDecoder().decode(await crypto.subtle.decrypt(params, key, buf.slice(12)));
+}
+
+/** Encrypt a token for one user's row. binding = { userId, kind }. */
+export async function encrypt(env, plaintext, binding) {
+  const aad = tokenAad(binding);
+  const { current } = await tokenKeys(env);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: aad }, current.key, new TextEncoder().encode(plaintext));
+  const out = new Uint8Array(iv.length + ct.byteLength);
+  out.set(iv); out.set(new Uint8Array(ct), iv.length);
+  return `v2.${current.kid}.${b64(out)}`;
+}
+
+/** Decrypt a stored token. `stale` means it wasn't sealed in the current
+ *  format with the current key, and should be re-encrypted. Throws if the
+ *  blob is unreadable (corrupt, foreign, or its key is gone). */
+export async function decryptToken(env, packed, binding) {
+  const aad = tokenAad(binding);
+  const { current, all } = await tokenKeys(env);
+  const text = String(packed || '');
+  if (text.startsWith('v2.')) {
+    const [, kid, body] = text.split('.');
+    const k = all.find((x) => x.kid === kid);
+    // a key id we don't hold is a deploy mistake (rotated without listing
+    // the old key in TOKEN_ENC_KEYS_OLD), not a corrupt token
+    if (!k) throw Object.assign(new Error(`token sealed with unknown key ${kid}`), { unknownKey: true });
+    return { plaintext: await openBlob(k.key, body, aad), stale: k !== current };
+  }
+  for (const k of all) {
+    try {
+      return { plaintext: await openBlob(k.key, text, null), stale: true };
+    } catch { /* try the next key */ }
+  }
+  // A legacy blob carries no key id, so "no configured key opens it" most
+  // likely means the key it was sealed with was rotated out without being
+  // listed in TOKEN_ENC_KEYS_OLD — a config error, not corruption: fail
+  // loudly instead of wiping (that would sign every family out at once).
+  throw Object.assign(new Error('legacy token unreadable with any configured key'),
+    { unknownKey: true });
+}
+
+export async function decrypt(env, packed, binding) {
+  return (await decryptToken(env, packed, binding)).plaintext;
 }
 
 /** Drop stored Google tokens for a user (forces interactive sign-in). */
@@ -82,22 +173,6 @@ function clearTokens(env, userId) {
   return env.DB.prepare(
     'UPDATE users SET refresh_token_enc = NULL, access_token_enc = NULL WHERE id = ?')
     .bind(userId).run();
-}
-
-export async function encrypt(env, plaintext) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv }, await encKey(env), new TextEncoder().encode(plaintext));
-  const out = new Uint8Array(iv.length + ct.byteLength);
-  out.set(iv); out.set(new Uint8Array(ct), iv.length);
-  return b64(out);
-}
-
-export async function decrypt(env, packed) {
-  const buf = b64dec(packed);
-  const pt = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: buf.slice(0, 12) }, await encKey(env), buf.slice(12));
-  return new TextDecoder().decode(pt);
 }
 
 /** Cookies must be Secure everywhere except local dev over http://localhost;
@@ -169,9 +244,9 @@ export async function callback(c) {
   const cookieState = getCookie(c, STATE_COOKIE);
   const verifier = getCookie(c, PKCE_COOKIE);
   const nextRaw = getCookie(c, NEXT_COOKIE);
-  deleteCookie(c, STATE_COOKIE, { path: '/auth' });
-  deleteCookie(c, PKCE_COOKIE, { path: '/auth' });
-  deleteCookie(c, NEXT_COOKIE, { path: '/auth' });
+  deleteCookie(c, STATE_COOKIE, cookieOpts(c, { path: '/auth' }));
+  deleteCookie(c, PKCE_COOKIE, cookieOpts(c, { path: '/auth' }));
+  deleteCookie(c, NEXT_COOKIE, cookieOpts(c, { path: '/auth' }));
   const next = nextRaw && NEXT_RE.test(nextRaw) ? nextRaw : '/';
   if (!state || state !== cookieState || !verifier) {
     return c.redirect('/?auth_error=state_mismatch');
@@ -213,8 +288,15 @@ export async function callback(c) {
     return c.redirect('/?auth_error=drive_declined');
   }
 
+  // Invitations are matched by email and grant access to a family's sheet
+  // through the inviter's credentials, so an email Google hasn't verified
+  // must never be trusted as an identity.
+  if (claims.email_verified !== true || !claims.email) {
+    return c.redirect('/?auth_error=email_unverified');
+  }
+
   const userId = claims.sub;
-  const email = claims.email || '';
+  const email = claims.email;
 
   const existing = await c.env.DB
     .prepare('SELECT refresh_token_enc FROM users WHERE id = ?').bind(userId).first();
@@ -226,11 +308,12 @@ export async function callback(c) {
       (next !== '/' ? `&next=${encodeURIComponent(next)}` : ''));
   }
 
-  const accessEnc = await encrypt(c.env, tok.access_token);
+  const accessEnc = await encrypt(c.env, tok.access_token, { userId, kind: 'access' });
   const accessExp = now + (Number(tok.expires_in) - TOKEN_EXPIRY_SKEW_S) * 1000;
   if (existing) {
     const refreshEnc = tok.refresh_token
-      ? await encrypt(c.env, tok.refresh_token) : existing.refresh_token_enc;
+      ? await encrypt(c.env, tok.refresh_token, { userId, kind: 'refresh' })
+      : existing.refresh_token_enc;
     await c.env.DB.prepare(
       `UPDATE users SET email = ?, refresh_token_enc = ?, access_token_enc = ?,
        access_token_expires = ? WHERE id = ?`)
@@ -239,7 +322,8 @@ export async function callback(c) {
     await c.env.DB.prepare(
       `INSERT INTO users (id, email, refresh_token_enc, access_token_enc,
        access_token_expires, sheet_id, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)`)
-      .bind(userId, email, await encrypt(c.env, tok.refresh_token), accessEnc, accessExp, now)
+      .bind(userId, email, await encrypt(c.env, tok.refresh_token, { userId, kind: 'refresh' }),
+        accessEnc, accessExp, now)
       .run();
   }
 
@@ -266,7 +350,9 @@ export async function logout(c) {
     await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?')
       .bind(await sha256Hex(cookie)).run();
   }
-  deleteCookie(c, sessionCookieName(c), { path: '/' });
+  // same attributes as when it was set: a __Host- cookie can't even be
+  // cleared without Secure (Hono throws, and the old cookie would linger)
+  deleteCookie(c, sessionCookieName(c), cookieOpts(c, { path: '/' }));
   return c.json({ ok: true });
 }
 
@@ -286,6 +372,10 @@ export async function sessionUser(c) {
     await c.env.DB.prepare(
       'UPDATE sessions SET last_seen = ?, expires_at = ? WHERE id = ?')
       .bind(now, now + SESSION_DAYS * MS_PER_DAY, id).run();
+    // roll the browser's copy too, or the cookie still dies 90 days after
+    // sign-in however active the user is
+    setCookie(c, sessionCookieName(c), cookie,
+      cookieOpts(c, { path: '/', maxAge: SESSION_DAYS * 86400 }));
     // opportunistic GC of expired sessions — cheap because this branch runs
     // at most once an hour per session (no cron in a Worker)
     await c.env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now).run();
@@ -329,19 +419,29 @@ export async function accessToken(c, { force = false } = {}) {
       'ask them to open tinyloops and sign in again.')
     : new NeedsSignIn();
   const now = Date.now();
+  // Import the key FIRST, outside the decrypt try/catch blocks below: a
+  // missing or malformed TOKEN_ENC_KEY is a deploy mistake, not an
+  // unreadable token, and must fail loudly (500) without wiping anyone's
+  // stored tokens — otherwise one bad deploy logs every family out.
+  await tokenKeys(c.env);
   if (!force && user.access_token_enc && user.access_token_expires > now) {
     try {
-      return await decrypt(c.env, user.access_token_enc);
-    } catch {
+      return await decrypt(c.env, user.access_token_enc, { userId: user.id, kind: 'access' });
+    } catch (err) {
+      if (err.unknownKey) throw err;
       // unreadable cached token — fall through and mint a fresh one
     }
   }
   if (!user.refresh_token_enc) throw deadToken();
   let refreshToken;
+  let refreshStale;
   try {
-    refreshToken = await decrypt(c.env, user.refresh_token_enc);
-  } catch {
-    // ciphertext unreadable (corruption, or TOKEN_ENC_KEY rotated) — the
+    ({ plaintext: refreshToken, stale: refreshStale } = await decryptToken(
+      c.env, user.refresh_token_enc, { userId: user.id, kind: 'refresh' }));
+  } catch (err) {
+    if (err.unknownKey) throw err; // fail loudly; never wipe on a config error
+    // ciphertext unreadable (corrupt, bound to another user, or a legacy
+    // blob whose key is gone) — the
     // stored token is unusable, so require a fresh interactive sign-in
     // rather than surfacing an opaque 500 forever.
     await clearTokens(c.env, user.id);
@@ -373,10 +473,16 @@ export async function accessToken(c, { force = false } = {}) {
   }
   const tok = await resp.json();
   const expires = now + (Number(tok.expires_in) - TOKEN_EXPIRY_SKEW_S) * 1000;
-  const enc = await encrypt(c.env, tok.access_token);
+  const enc = await encrypt(c.env, tok.access_token, { userId: user.id, kind: 'access' });
+  // read with a retired key or the legacy unbound format: re-seal it so
+  // the old key can eventually be dropped
+  const sealed = refreshStale
+    ? await encrypt(c.env, refreshToken, { userId: user.id, kind: 'refresh' }) : null;
   await c.env.DB.prepare(
-    'UPDATE users SET access_token_enc = ?, access_token_expires = ? WHERE id = ?')
-    .bind(enc, expires, user.id).run();
+    `UPDATE users SET access_token_enc = ?, access_token_expires = ?,
+     refresh_token_enc = COALESCE(?, refresh_token_enc) WHERE id = ?`)
+    .bind(enc, expires, sealed, user.id).run();
+  if (sealed) user.refresh_token_enc = sealed;
   user.access_token_enc = enc;
   user.access_token_expires = expires;
   return tok.access_token;

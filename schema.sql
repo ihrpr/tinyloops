@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS users (
   created_at           INTEGER NOT NULL    -- unix ms
 );
 
+-- who is on a sheet (owner lookup, member checks)
+CREATE INDEX IF NOT EXISTS idx_users_sheet ON users(sheet_id);
+
 CREATE TABLE IF NOT EXISTS sessions (
   id         TEXT PRIMARY KEY,             -- sha256 of the cookie value
   user_id    TEXT NOT NULL REFERENCES users(id),
@@ -42,12 +45,18 @@ CREATE TABLE IF NOT EXISTS invites (
   sheet_id    TEXT NOT NULL,              -- inviter's sheet at invite time
   created_at  INTEGER NOT NULL,           -- unix ms
   accepted_by TEXT REFERENCES users(id),  -- NULL until accepted
-  accepted_at INTEGER                     -- unix ms
+  accepted_at INTEGER,                    -- unix ms
+  -- what the member may do: 'partner' (email invite: log, see who has
+  -- access, invite caregivers) or 'caregiver' (join link: log only).
+  -- Managing access is reserved for the sheet owner (no invite row).
+  -- Every INSERT names the role; the default is the least privileged.
+  role        TEXT NOT NULL DEFAULT 'caregiver'
 );
 
 CREATE INDEX IF NOT EXISTS idx_invites_email ON invites(email);
 CREATE INDEX IF NOT EXISTS idx_invites_accepted ON invites(accepted_by, sheet_id);
 CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id);
+CREATE INDEX IF NOT EXISTS idx_invites_sheet ON invites(sheet_id, accepted_by);
 
 -- Single-use caregiver join links. Opening /join/<code> lets anyone join the
 -- owner's tracker: with a Google session it attaches that account (same as
@@ -58,6 +67,7 @@ CREATE INDEX IF NOT EXISTS idx_invites_inviter ON invites(inviter_id);
 CREATE TABLE IF NOT EXISTS join_links (
   id         TEXT PRIMARY KEY,             -- sha256 of the link code
   owner_id   TEXT NOT NULL REFERENCES users(id),
+  created_by TEXT REFERENCES users(id),    -- who minted it (owner or a partner)
   sheet_id   TEXT NOT NULL,
   guest_id   TEXT REFERENCES users(id),    -- NULL unless re-linking a guest
   created_at INTEGER NOT NULL,             -- unix ms
@@ -66,6 +76,7 @@ CREATE TABLE IF NOT EXISTS join_links (
 );
 
 CREATE INDEX IF NOT EXISTS idx_join_links_owner ON join_links(owner_id);
+CREATE INDEX IF NOT EXISTS idx_join_links_sheet ON join_links(sheet_id);
 
 -- Passkeys (WebAuthn credentials). The way a caregiver without a Google
 -- account signs back in by themselves — a home-screen web app has its own
@@ -81,3 +92,23 @@ CREATE TABLE IF NOT EXISTS passkeys (
 );
 
 CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+
+-- Outstanding WebAuthn challenges, single-use and short-lived. Kept here,
+-- not in a cookie, so the server alone decides which challenges are valid.
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+  id         TEXT PRIMARY KEY,             -- sha256 of the challenge
+  purpose    TEXT NOT NULL,                -- 'register' | 'signin'
+  user_id    TEXT,                         -- registering user; NULL for sign-in
+  expires_at INTEGER NOT NULL              -- unix ms
+);
+
+CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires ON webauthn_challenges(expires_at);
+
+-- Fixed-window rate-limit counters (see withinLimits in server/index.js).
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key          TEXT PRIMARY KEY,           -- e.g. 'w:m:<user id>', 'ip:<address>'
+  window_start INTEGER NOT NULL,           -- unix ms
+  count        INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start);

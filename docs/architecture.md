@@ -34,7 +34,7 @@ converts between these forms.
 
 ## Storage
 
-**D1** (`schema.sql`) has five tables:
+**D1** (`schema.sql`) has seven tables:
 
 | Table        | Purpose                                                        |
 | ------------ | -------------------------------------------------------------- |
@@ -43,8 +43,13 @@ converts between these forms.
 | `invites`    | Email invites, plus the membership record for anyone who joined someone else's sheet |
 | `join_links` | Single-use caregiver join links (hashed), 48-hour expiry       |
 | `passkeys`   | WebAuthn credentials (SPKI public keys)                        |
+| `webauthn_challenges` | Outstanding passkey challenges: single-use, 5-minute expiry |
+| `rate_limits` | Fixed-window request counters (per user for writes, per IP for sign-in and join) |
 
-Refresh and access tokens are AES-GCM encrypted with `TOKEN_ENC_KEY`.
+Refresh and access tokens are AES-256-GCM encrypted with `TOKEN_ENC_KEY`.
+Each blob records the key that sealed it (so the key can be rotated; see
+docs/deployment.md) and is bound by AAD to its user and token kind, so a
+blob copied into another row doesn't decrypt.
 
 **The Google Sheet** is a public contract. People may read or edit it by
 hand, and other tools may use it too. Its columns never change meaning or
@@ -85,6 +90,27 @@ with the **owner's** Google token (`requireSheet` in `server/index.js`).
   an existing guest back in on a new device.
 - **Guests** can log and edit entries, but can't manage sharing or sheet
   connections. They can register a passkey to sign back in on their own.
+  Passkeys require user verification (biometric or device PIN).
+
+Each membership has a role (`invites.role`). Whoever first connects the
+sheet with their own token is its **owner**. Someone who later picks the
+same file (because it was shared with them on Drive) joins as the owner's
+partner, never as a second owner. A Google account that joins by link is a
+caregiver and does not get the raw file shared with it, so it can't pick
+the file and step outside that role.
+
+| Action                                                 | Owner | Partner (email invite) | Caregiver (join link) |
+| ------------------------------------------------------ | ----- | ---------------------- | --------------------- |
+| Log and edit entries                                   | yes   | yes                    | yes                   |
+| See who has access, create invite links                | yes   | yes                    | no                    |
+| Share the raw sheet, remove people, re-link guests, cancel invitations | yes | no             | no                    |
+
+Access never outlives the owner's connection. When the owner disconnects or
+switches sheets, everyone proxying through their token is removed, along
+with open invites and links. `requireSheet` also refuses any membership
+whose inviter is no longer on that sheet. Removing a member deletes their
+sessions and the unused links they created, and revokes the Drive
+permission that joining granted.
 
 ## API
 

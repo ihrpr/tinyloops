@@ -15,23 +15,29 @@
  * assertion signature against the stored key.
  */
 
-import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
-import { randomToken, sha256Hex, cookieOpts, createSession, b64dec } from './auth.js';
+import { randomToken, sha256Hex, createSession, b64dec } from './auth.js';
 import { UserFacingError } from './errors.js';
 
-const REG_CHAL_COOKIE = 'tl.regchal';
-const AUTH_CHAL_COOKIE = 'tl.authchal';
-const CHAL_MAX_AGE_S = 300;
+const CHAL_TTL_MS = 5 * 60 * 1000;
 const MAX_PASSKEYS_PER_USER = 10;
 const COSE_ES256 = -7;
 const COSE_RS256 = -257;
 
 // ---------- byte helpers ----------
 
+const malformed = () => new UserFacingError('That passkey response is malformed.');
+
+/** base64url → bytes; junk or a missing field is the client's fault (400),
+ *  never a server error. */
 export const b64urlDecode = (s) => {
-  let b64 = String(s).replace(/-/g, '+').replace(/_/g, '/');
+  if (typeof s !== 'string') throw malformed();
+  let b64 = s.replace(/-/g, '+').replace(/_/g, '/');
   while (b64.length % 4) b64 += '=';
-  return Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+  try {
+    return Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+  } catch {
+    throw malformed();
+  }
 };
 
 export const b64urlEncode = (bytes) =>
@@ -78,8 +84,8 @@ export function derToRaw(der) {
 /** Shared checks for both ceremonies: clientDataJSON (type, challenge,
  *  origin) and authenticatorData (rpIdHash, user-present flag). Returns the
  *  raw authenticatorData bytes. NB the challenge check here is against the
- *  caller's `expect` — the anti-replay binding is takeChallenge() comparing
- *  the echoed value to the hashed single-use cookie; don't remove either. */
+ *  caller's `expect` — the anti-replay binding is takeChallenge() consuming
+ *  the server-stored single-use challenge; don't remove either. */
 async function verifyCeremony({ clientDataJSON, authenticatorData }, expect) {
   const clientBytes = b64urlDecode(clientDataJSON);
   let client;
@@ -104,6 +110,12 @@ async function verifyCeremony({ clientDataJSON, authenticatorData }, expect) {
   if (!(authData[32] & 0x01)) { // UP: user presence
     throw new UserFacingError('The passkey was not confirmed on the device.');
   }
+  // UV: user verification (Face ID, fingerprint, device PIN). A passkey is
+  // a guest's ONLY sign-in factor, so a bare touch isn't enough.
+  if (!(authData[32] & 0x04)) {
+    throw new UserFacingError('The passkey needs your face, fingerprint or device PIN — ' +
+      'please try again and confirm it.');
+  }
   return { authData, clientBytes };
 }
 
@@ -124,11 +136,16 @@ export async function verifyRegistration(body, expect) {
   return { credentialId, publicKey, alg };
 }
 
-function importKey(publicKeyB64, alg) {
-  const spki = b64dec(String(publicKeyB64));
-  return alg === COSE_ES256
-    ? crypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
-    : crypto.subtle.importKey('spki', spki, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+async function importKey(publicKeyB64, alg) {
+  try {
+    const spki = b64dec(String(publicKeyB64));
+    return await (alg === COSE_ES256
+      ? crypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+      : crypto.subtle.importKey('spki', spki, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']));
+  } catch {
+    // not base64, not SPKI, or a key that doesn't match the claimed alg
+    throw new UserFacingError('This device offered a passkey we can’t use.');
+  }
 }
 
 /** Verify an assertion (login) against a stored credential row. Returns the
@@ -165,27 +182,42 @@ export async function verifyAssertion(body, row, expect) {
 const rpId = (c) => new URL(c.req.url).hostname;
 const origin = (c) => new URL(c.req.url).origin;
 
-/** Issue a challenge, remembered in a short-lived httpOnly cookie (hashed,
- *  like sessions, so a D1 read can't replay it). */
-async function issueChallenge(c, cookieName) {
+/** Issue a challenge and remember it SERVER-side (stored hashed, like
+ *  sessions). It must live on the server: anything kept only in a cookie is
+ *  chosen by the client, so a captured assertion could be replayed forever
+ *  by pairing it with a matching hand-made cookie. A registration challenge
+ *  is also bound to the user who asked for it. */
+async function issueChallenge(c, purpose, userId = null) {
   const challenge = randomToken();
-  setCookie(c, cookieName, await sha256Hex(challenge),
-    cookieOpts(c, { path: '/', maxAge: CHAL_MAX_AGE_S }));
+  const now = Date.now();
+  await c.env.DB.batch([
+    // opportunistic GC, as with sessions and join links
+    c.env.DB.prepare('DELETE FROM webauthn_challenges WHERE expires_at < ?').bind(now),
+    c.env.DB.prepare(
+      `INSERT INTO webauthn_challenges (id, purpose, user_id, expires_at)
+       VALUES (?, ?, ?, ?)`)
+      .bind(await sha256Hex(challenge), purpose, userId, now + CHAL_TTL_MS),
+  ]);
   return b64urlEncode(new TextEncoder().encode(challenge));
 }
 
-/** The challenge the client must have answered — read once, then cleared. */
-async function takeChallenge(c, cookieName, clientChallenge) {
-  const stored = getCookie(c, cookieName);
-  deleteCookie(c, cookieName, { path: '/' });
-  if (!stored || !clientChallenge) return false;
+/** Consume the challenge the client answered: true only if we issued it,
+ *  for this purpose (and user), it hasn't expired, and nobody has used it
+ *  yet. The DELETE … RETURNING makes single use atomic. */
+async function takeChallenge(c, purpose, clientChallenge, userId = null) {
+  if (!clientChallenge) return false;
   let echoed;
   try {
     echoed = new TextDecoder().decode(b64urlDecode(clientChallenge));
   } catch {
     return false;
   }
-  return (await sha256Hex(echoed)) === stored;
+  const row = await c.env.DB.prepare(
+    `DELETE FROM webauthn_challenges
+     WHERE id = ? AND purpose = ? AND user_id IS ? AND expires_at > ?
+     RETURNING id`)
+    .bind(await sha256Hex(echoed), purpose, userId, Date.now()).first();
+  return Boolean(row);
 }
 
 /** POST /api/passkey/options (session required) — registration options. */
@@ -198,13 +230,13 @@ export async function registerOptions(c) {
       name: user.name || user.email || 'caregiver',
       displayName: user.name || user.email || 'caregiver',
     },
-    challenge: await issueChallenge(c, REG_CHAL_COOKIE),
+    challenge: await issueChallenge(c, 'register', user.id),
     pubKeyCredParams: [
       { type: 'public-key', alg: COSE_ES256 },
       { type: 'public-key', alg: COSE_RS256 },
     ],
     // resident key required: sign-in offers no username field to match on
-    authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+    authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
     timeout: 60000,
   });
 }
@@ -225,7 +257,7 @@ export async function register(c) {
   const user = c.get('user');
   const body = await c.req.json().catch(() => ({}));
   const challenge = echoedChallenge(body);
-  if (!await takeChallenge(c, REG_CHAL_COOKIE, challenge)) {
+  if (!await takeChallenge(c, 'register', challenge, user.id)) {
     throw new UserFacingError('The passkey request expired — please try again.');
   }
   const { credentialId, publicKey, alg } = await verifyRegistration(body, {
@@ -261,8 +293,8 @@ export async function register(c) {
 export async function signInOptions(c) {
   return c.json({
     rpId: rpId(c),
-    challenge: await issueChallenge(c, AUTH_CHAL_COOKIE),
-    userVerification: 'preferred',
+    challenge: await issueChallenge(c, 'signin'),
+    userVerification: 'required',
     timeout: 60000,
   });
 }
@@ -271,7 +303,7 @@ export async function signInOptions(c) {
 export async function signIn(c) {
   const body = await c.req.json().catch(() => ({}));
   const challenge = echoedChallenge(body);
-  if (!await takeChallenge(c, AUTH_CHAL_COOKIE, challenge)) {
+  if (!await takeChallenge(c, 'signin', challenge)) {
     throw new UserFacingError('The passkey request expired — please try again.');
   }
   // join users so a revoked caregiver's dangling credential can't sign in
@@ -285,8 +317,13 @@ export async function signIn(c) {
   const counter = await verifyAssertion(body, row, {
     challenge, origin: origin(c), rpId: rpId(c),
   });
-  await c.env.DB.prepare('UPDATE passkeys SET counter = ? WHERE credential_id = ?')
-    .bind(counter, row.credential_id).run();
+  // conditional, so two racing sign-ins can't both pass the counter check
+  const moved = await c.env.DB.prepare(
+    'UPDATE passkeys SET counter = ? WHERE credential_id = ? AND (? = 0 OR counter < ?)')
+    .bind(counter, row.credential_id, counter, counter).run();
+  if (!moved.meta.changes) {
+    throw new UserFacingError('This passkey could not be verified — register a new one.');
+  }
   await createSession(c, row.user_id);
   return c.json({ ok: true });
 }

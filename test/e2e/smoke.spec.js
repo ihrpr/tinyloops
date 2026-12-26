@@ -1,3 +1,4 @@
+/* global document, console */
 import { test, expect } from '@playwright/test';
 
 // Demo mode needs no auth, no Google, no D1 rows — it exercises the full
@@ -88,4 +89,23 @@ test('solids quick-log builds a meal from chips and typed foods', async ({ page 
   await expect(page.getByRole('button', { name: 'Log meal · 4 foods' })).toBeVisible();
   await tray.locator('.food-chip', { hasText: 'toast' }).click(); // tap to remove
   await expect(tray.locator('.food-chip')).toHaveCount(3);
+});
+
+test('the app runs under its CSP without violations', async ({ page }) => {
+  const violations = [];
+  page.on('console', (msg) => {
+    if (/Content Security Policy/i.test(msg.text())) violations.push(msg.text());
+  });
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) => {
+      console.error(`Content Security Policy violation: ${e.violatedDirective} ${e.blockedURI}`);
+    });
+  });
+  // (not 'networkidle': the tracker polls, so the network never goes idle)
+  for (const [path, ready] of [['/?demo', '#logView'], ['/stats?demo', '.recharts-bar-rectangle'],
+    ['/growth?demo', '.recharts-surface'], ['/signin', '#view-signin']]) {
+    await page.goto(path);
+    await expect(page.locator(ready).first()).toBeAttached();
+  }
+  expect(violations).toEqual([]);
 });

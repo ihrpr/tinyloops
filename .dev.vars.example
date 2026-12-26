@@ -5,5 +5,5 @@ GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your-client-secret
 GOOGLE_API_KEY=your-browser-api-key
 GOOGLE_APP_ID=your-cloud-project-number
-# openssl rand -base64 32
+# openssl rand -base64 32  (rotation: see docs/deployment.md; TOKEN_ENC_KEYS_OLD)
 TOKEN_ENC_KEY=replace-with-base64-32-bytes
