@@ -3,7 +3,7 @@ import { ToastProvider } from './components/Toast.jsx';
 
 // The app shell: resolves which top-level screen the session allows and wraps
 // everything in the toast provider. The tracker screens render their own
-// chrome (topbar + tabs) via the Chrome component. Session comes from the
+// chrome (navigation and headers) via the Chrome component. Session comes from the
 // root loader (see router.jsx).
 export function App() {
   const session = useLoaderData();

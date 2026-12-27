@@ -24,6 +24,7 @@
   --s3: #dd9448; /* formula */
   --solid: #8c4a7c;       /* solids marks on the day bands */
   --sleep-night: #274f30; /* night sleep bars — deeper fern than nap/--accent */
+  --sleep: var(--accent); /* naps on the day bands */
   --radius: 14px;
 }
 
@@ -228,6 +229,9 @@ label.toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
 }
 .type-btn.on .icn { background: var(--accent); color: var(--on-accent); }
 
+.log-head { display: flex; align-items: center; justify-content: space-between; }
+.log-head h2 { margin-bottom: 0; }
+
 /* solids food picker: tap chips, type only for the unusual */
 .food-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .food-chip {
@@ -306,7 +310,7 @@ label.toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
 .toast {
   position: fixed; z-index: 50;
   left: 50%; transform: translateX(-50%);
-  bottom: calc(20px + env(safe-area-inset-bottom));
+  bottom: calc(var(--bottom-h, 0px) + 14px + env(safe-area-inset-bottom)); /* above the log buttons */
   max-width: min(92vw, 440px);
   display: flex; align-items: center; gap: 4px;
   background: var(--ink); color: var(--bg);
@@ -430,13 +434,6 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 .topbar h1 { margin-bottom: 0; font-size: 21px; }
 .brand { display: flex; align-items: center; gap: 11px; }
 .brand .brand-mark { width: 42px; height: 42px; border-radius: 13px; }
-.brand-sub { font-size: 12.5px; color: var(--muted); }
-.sheet-link {
-  font-size: 13px; color: var(--muted); text-decoration: none;
-  padding: 6px 10px; border-radius: 9px;
-}
-.sheet-link:hover { background: var(--chip); color: var(--ink); }
-
 .tabs {
   display: flex; gap: 6px; margin-bottom: 14px;
   background: var(--chip); padding: 4px; border-radius: 12px;
@@ -456,46 +453,24 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 /* ---------- open (running) activities ---------- */
 
 .open-card {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  padding: 11px 14px;
+  background: color-mix(in srgb, var(--warm) 13%, var(--card));
+  border-radius: 15px;
+  padding: 7px 7px 7px 12px;
   margin-bottom: 8px;
   display: flex; align-items: center; gap: 11px;
+  cursor: pointer; transition: box-shadow .15s;
 }
-.open-card { cursor: pointer; transition: border-color .15s, box-shadow .15s; }
 .open-card:hover { box-shadow: var(--shadow-lift); }
 .open-card .grow { flex: 1; }
 .open-card .t-label { font-weight: 600; }
 .open-card .t-sub { font-size: 13px; color: var(--muted); }
-.open-card.is-stale .ring .arc { stroke: var(--danger); }
 .stale { color: var(--danger); font-weight: 600; }
 .open-card .t-elapsed {
-  font-family: var(--display);
   font-variant-numeric: tabular-nums;
   font-weight: 700; font-size: 19px;
-  color: var(--warm);
+  color: var(--t-feed);
 }
 .open-card.is-stale .t-elapsed { color: var(--danger); }
-
-/* the loop: a ring that circles the running activity's icon */
-.ringwrap { position: relative; width: 48px; height: 48px; flex: none; display: grid; place-items: center; }
-.ringwrap .ring { position: absolute; inset: 0; }
-.ringwrap .icn { width: 34px; height: 34px; }
-.ringwrap .icn svg { width: 19px; height: 19px; }
-.ring .arc {
-  transform-origin: 50% 50%;
-  transform: rotate(-90deg);
-  animation: ring-spin 6s linear infinite;
-}
-@keyframes ring-spin {
-  from { transform: rotate(-90deg); }
-  to { transform: rotate(270deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ring .arc { animation: none; }
-}
 
 .stop-btn {
   padding: 9px 18px; border-radius: 999px;
@@ -518,32 +493,19 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 
 /* ---------- event list ---------- */
 
+.today #todayList { padding: 4px 18px 4px 14px; }
 .evt {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-  padding: 9px 13px;
-  margin-bottom: 6px;
-  display: flex; align-items: center; gap: 10px;
-  cursor: pointer;
-  transition: border-color .15s, box-shadow .15s;
+  display: flex; align-items: center; gap: 14px;
+  width: 100%; text-align: left; border-radius: 0; background: none;
 }
-.evt:hover { border-color: var(--accent); box-shadow: var(--shadow-lift); }
-.evt:active { background: var(--chip); }
-/* the up-next suggestion: visibly not a real entry — translucent, dashed,
-   and inert (no pointer affordances) */
-.evt.ghost { opacity: .62; border-style: dashed; box-shadow: none; cursor: default; }
-.evt.ghost:hover { border-color: var(--line); box-shadow: none; }
-.evt.ghost:active { background: var(--card); }
-.evt .icn { width: 34px; height: 34px; }
-.evt .icn svg { width: 19px; height: 19px; }
-.evt .chev { color: var(--muted); font-size: 20px; line-height: 1; opacity: .55; flex: none; }
+.evt .icn { width: 39px; height: 39px; }
+.evt .icn svg { width: 21px; height: 21px; }
+.evt-main { flex: 1; min-width: 0; min-height: 62px; display: flex; align-items: center; gap: 10px; }
+.evt + .evt .evt-main { border-top: 1px solid var(--line); }
 .evt .grow { flex: 1; min-width: 0; }
-.evt .e-label { font-weight: 600; font-size: 15px; }
-.evt .e-sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.evt .e-time { text-align: right; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.evt .e-time b { display: block; color: var(--ink); font-size: 14px; }
+.evt .e-label { display: block; font-size: 17px; font-weight: 500; line-height: 1.3; }
+.evt .e-sub { display: block; font-size: 14.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evt .e-time { font-size: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .day-sep {
   font-size: 12px; color: var(--muted); margin: 12px 2px 6px;
   text-transform: uppercase; letter-spacing: .04em;
@@ -554,6 +516,7 @@ details.platform[open] summary::after { transform: rotate(225deg); }
   gap: 2px; margin-top: 20px; flex-wrap: wrap;
 }
 .footer-actions .linkish { white-space: nowrap; padding: 10px 4px; }
+.footer-actions a.linkish { color: var(--muted); font-size: 14px; text-decoration: none; }
 .footer-actions .linkish + .linkish::before { content: '·'; margin-right: 7px; opacity: .5; }
 /* Narrow phones: the four actions wrap, and a wrapped ::before dot would
    dangle at the start of the second line — drop the dots, keep a gap. */
@@ -564,21 +527,21 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 
 /* ---------- modal ---------- */
 
-#overlay, #settingsOverlay, #shareOverlay {
+#overlay, #settingsOverlay, #shareOverlay, #logOverlay {
   position: fixed; inset: 0;
   background: rgba(18, 22, 14, .45);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
   display: flex; align-items: flex-end; justify-content: center; z-index: 10;
 }
-#modal, #settingsModal, #shareModal {
+#modal, #settingsModal, #shareModal, #logModal {
   background: var(--bg);
   border-radius: 18px 18px 0 0;
   width: 100%; max-width: 480px;
   padding: 18px 16px calc(28px + env(safe-area-inset-bottom));
   max-height: 88vh; overflow-y: auto;
 }
-#modal h2, #settingsModal h2, #shareModal h2 { margin-top: 0; color: var(--ink); font-family: var(--display); font-size: 18px; text-transform: none; letter-spacing: 0; }
+#modal h2, #settingsModal h2, #shareModal h2, #logModal h2 { margin-top: 0; color: var(--ink); font-family: var(--display); font-size: 18px; text-transform: none; letter-spacing: 0; }
 .modal-actions { display: flex; gap: 8px; margin-top: 16px; }
 .modal-actions .save {
   flex: 2; background: linear-gradient(var(--accent), var(--accent-strong));
@@ -642,51 +605,11 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 }
 .rhythm-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .rhythm-legend .sw { display: inline-block; }
-.rhythm-legend .sw.sleep { width: 15px; height: 8px; border-radius: 2px; background: var(--accent); }
+.rhythm-legend .sw.sleep { width: 15px; height: 8px; border-radius: 2px; background: var(--sleep); }
 .rhythm-legend .sw.night { width: 15px; height: 8px; border-radius: 2px; background: var(--sleep-night); }
 .rhythm-legend .sw.feed { width: 8px; height: 8px; border-radius: 99px; background: var(--warm); }
 .rhythm-legend .sw.solid { width: 8px; height: 8px; border-radius: 1px; background: var(--solid); transform: rotate(45deg); }
 .rhythm-legend .sw.now { width: 2.5px; height: 12px; border-radius: 2px; background: var(--warm); }
-/* the day strip on top of the Day summary card, one summary below it */
-.sum-day { padding: 0 0 8px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
-.sum-day .rhythm-legend { justify-content: center; margin-top: 4px; font-size: 11.5px; }
-.day-nav { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 6px; }
-.day-nav button {
-  background: var(--chip); color: var(--ink); border-radius: 10px;
-  width: 36px; height: 36px; padding: 0; font-size: 20px; line-height: 1;
-}
-.day-nav button:disabled { opacity: .35; }
-.day-name {
-  font-family: var(--display); font-weight: 800; font-size: 15px;
-  min-width: 130px; text-align: center;
-  position: relative; cursor: pointer;
-}
-/* the day name is also a date picker: an invisible native input overlays it,
-   so tapping the name opens the OS calendar (bounded by the data range);
-   the caret is the visible hint that the name is tappable */
-.day-name .day-caret { color: var(--muted); font-size: 11px; margin-left: 5px; }
-.day-name input[type="date"] {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  opacity: 0; border: 0; padding: 0; cursor: pointer;
-  -webkit-appearance: none; appearance: none;
-}
-.day-band { display: block; width: 100%; height: auto; }
-
-/* the target-day plan: a muted caption + slim ghost strip above the band */
-.plan-cap { color: var(--muted); font-size: 11.5px; text-align: center; margin: 2px 0 4px; }
-.target-band { display: block; width: 100%; height: auto; margin-bottom: 2px; }
-
-/* the by-time scrubber: the band itself is draggable (pan-y keeps vertical
-   page scrolling alive on touch); the readout sits beneath it */
-.day-band.scrubbable { touch-action: pan-y; cursor: ew-resize; }
-/* no ring for pointer taps (Chromium draws a default ring on focused svg);
-   keyboard focus keeps a visible one */
-.day-band.scrubbable:focus { outline: none; }
-.day-band.scrubbable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.scrub-read {
-  text-align: center; color: var(--muted); font-size: 12.5px; margin-top: 2px;
-  font-variant-numeric: tabular-nums;
-}
 .explore-pick { display: flex; align-items: center; gap: 8px; font-size: 13px;
   color: var(--muted); margin-bottom: 4px; }
 .explore-pick select { flex: 0 1 auto; padding: 6px 10px; font-size: 14px; }
@@ -823,21 +746,12 @@ details.platform[open] summary::after { transform: rotate(225deg); }
   .tabs { max-width: 540px; }
   .wn-groups { grid-template-columns: 1fr 1fr; align-items: start; }
 
-  #logView {
-    display: grid;
-    grid-template-columns: 400px minmax(0, 1fr);
-    gap: 0 32px;
-    align-items: start;
-  }
-  #logView .col-b h2:first-child { margin-top: 0; }
-  #logView .col-a > .card:first-of-type { margin-top: 0; }
-
   #statsView { max-width: 640px; margin: 0 auto; }
   #milestonesView { max-width: 640px; margin: 0 auto; }
   .cols { height: 180px; }
 
-  #overlay, #settingsOverlay, #shareOverlay { align-items: center; padding: 24px; }
-  #modal, #settingsModal, #shareModal {
+  #overlay, #settingsOverlay, #shareOverlay, #logOverlay { align-items: center; padding: 24px; }
+  #modal, #settingsModal, #shareModal, #logModal {
     border-radius: 18px;
     max-width: 440px;
     box-shadow: var(--shadow-lift);
@@ -856,7 +770,6 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 .legal-links a:hover { color: var(--ink); }
 
 /* settings */
-.top-actions { display: flex; align-items: center; gap: 2px; }
 .icon-btn { background: none; padding: 8px; border-radius: 10px; color: var(--muted); display: grid; place-items: center; }
 .icon-btn svg { width: 20px; height: 20px; }
 .icon-btn:hover { background: var(--chip); color: var(--ink); }
@@ -899,3 +812,179 @@ details.platform[open] summary::after { transform: rotate(225deg); }
 #view-join .primary, #view-join .secondary { width: 100%; margin-top: 12px; }
 #view-join .or-divider { text-align: center; margin: 12px 0 0; font-size: 13px; }
 #view-join a { color: var(--accent-strong); }
+
+/* ---------- navigation, on every view ---------- */
+
+.wrap:has(.bottom) { padding-bottom: calc(var(--bottom-h, 60px) + 24px); }
+.bottom {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+  background: var(--card); border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.nav-row { display: flex; max-width: 480px; margin: 0 auto; padding: 0 8px; }
+.nav-brand { display: none; }
+.nav-item {
+  flex: 1; min-height: 56px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  color: var(--muted); font-size: 12.5px; font-weight: 500; text-decoration: none;
+}
+.nav-item svg { width: 23px; height: 23px; }
+.nav-item.on { color: var(--accent); font-weight: 600; }
+
+/* ---------- the Today view ---------- */
+
+/* its own palette; the other views keep the one at the top of this file */
+body:has(.today) {
+  --bg: light-dark(#f4f5f1, #121510);
+  --card: light-dark(#ffffff, #1c211a);
+  --ink: light-dark(#1a1f18, #eeeee4);
+  --muted: light-dark(#5f685b, #a3ab99);
+  --line: light-dark(#e6e9e1, #2e352b);
+  --chip: light-dark(#f2f4ef, #293026);
+  --track: light-dark(#eef0ea, #2b3228);
+  --accent: light-dark(#35603c, #8fc79b);
+  --accent-strong: light-dark(#35603c, #8fc79b);
+  --accent-soft: light-dark(#eaf2eb, #24352a);
+  --on-accent: light-dark(#ffffff, #10150e);
+  --warm: light-dark(#cc7436, #f0a45c);
+  --sleep: light-dark(#5f9568, #5f9f6e);
+  --sleep-night: light-dark(#284a2f, #a5d3ae);
+  --solid: light-dark(#84507a, #d79ac8);
+  --t-feed: light-dark(#a3530f, #f0a45c);
+  --t-sleep: light-dark(#2a6239, #8fc79b);
+  --t-care: light-dark(#84507a, #d79ac8);
+  --t-wet: light-dark(#1d5c78, #8fc3dd);
+  --t-dirty: light-dark(#66401c, #cfa982);
+  --shadow: none;
+  --display: inherit;
+  background-image: none;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.today h1 { font-size: 32px; line-height: 1.1; margin: 0; }
+.today h2 { font-size: 17px; text-transform: none; letter-spacing: 0; margin: 20px 4px 8px; }
+.today .card { border: 0; border-radius: 18px; padding: 16px 18px; margin-bottom: 14px; }
+
+.day-head { display: flex; align-items: center; margin: 4px -10px 12px 0; }
+.day-title { flex: 1; position: relative; }
+.day-title p { color: var(--muted); font-size: 16px; margin: 2px 0 0; }
+/* the title is also a date picker: an invisible native input covers it */
+.day-title input[type="date"] {
+  position: absolute; inset: 0; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer;
+}
+.day-title:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+.day-head .icon-btn { width: 48px; height: 48px; color: var(--ink); }
+.day-head .icon-btn svg { width: 24px; height: 24px; }
+.day-head .icon-btn:disabled { opacity: .3; }
+
+.now-row { display: flex; margin-bottom: 14px; }
+.now-row > div { flex: 1; }
+.now-row > div + div { border-left: 1px solid var(--line); padding-left: 18px; }
+.now-row span { display: block; font-size: 14.5px; color: var(--muted); }
+.now-row b { display: block; font-size: 28px; line-height: 1.25; letter-spacing: -.02em; }
+.band-cap { display: flex; justify-content: space-between; gap: 8px; font-size: clamp(11px, 3.15vw, 14px); letter-spacing: -.015em; color: var(--muted); margin-bottom: 6px; }
+.band-cap span:last-child { white-space: nowrap; }
+.target-band, .day-band { display: block; width: 100%; height: auto; }
+/* pan-y keeps vertical page scrolling alive while the band is draggable */
+.day-band { touch-action: pan-y; cursor: ew-resize; }
+.day-band:focus:not(:focus-visible) { outline: none; }
+.day-band:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.today .rhythm-legend { margin-top: 6px; font-size: 14px; }
+.today .rhythm-legend .sw.solid { width: 9px; height: 9px; border-radius: 2px; transform: none; }
+
+.totals {
+  display: flex; gap: 10px; width: 100%; text-align: left; background: none; border-radius: 0;
+  border-top: 1px solid var(--line); margin-top: 16px; padding: 14px 16px 0 0; position: relative;
+}
+.totals > span { flex: 1; }
+.totals b { display: block; font-size: 18px; line-height: 1.3; white-space: nowrap; }
+.totals span span { font-size: 14px; color: var(--muted); }
+.totals::after {
+  content: ''; position: absolute; right: 2px; top: 24px; width: 7px; height: 7px;
+  border-right: 1.8px solid var(--muted); border-bottom: 1.8px solid var(--muted); transform: rotate(45deg);
+}
+.totals[aria-expanded="true"]::after { top: 28px; transform: rotate(225deg); }
+.sum-rows { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
+
+.up-next {
+  display: flex; align-items: center; gap: 12px; min-height: 68px;
+  background: var(--accent-soft); border-radius: 18px; padding: 10px 10px 10px 18px;
+}
+.up-next > div { flex: 1; }
+.up-next b { display: block; }
+.up-next span { font-size: 14.5px; color: var(--muted); }
+.today button.primary { background: var(--accent); }
+.up-next button.primary { width: auto; margin: 0; padding: 12px 18px; border-radius: 14px; font-weight: 600; }
+
+/* one tint per kind of activity, for its icon */
+.today { --tint: var(--t-sleep); }
+.today :is(.t-feed, .t-bottle, .t-milk, .t-pump) { --tint: var(--t-feed); }
+.today :is(.t-solid, .t-med, .t-mood, .t-milestone) { --tint: var(--t-care); }
+.today :is(.t-wet, .t-nappies) { --tint: var(--t-wet); }
+.today .t-dirty { --tint: var(--t-dirty); }
+.today .icn {
+  color: var(--tint); border-radius: 11px;
+  background: color-mix(in srgb, var(--tint) 11%, transparent);
+}
+
+/* the log buttons */
+.dock { max-width: 480px; margin: 0 auto; padding: 11px 14px 4px; }
+.dock-row { display: flex; gap: 7px; }
+.dock-btn {
+  flex: 1 1 0; min-width: 0; padding: 9px 1px 7px;
+  display: flex; flex-direction: column; align-items: center;
+  border-radius: 15px; background: var(--chip);
+  font-size: 15px; font-weight: 600; line-height: 1.3;
+}
+.dock-btn svg { width: 25px; height: 25px; margin-bottom: 3px; color: var(--tint); }
+.dock-btn small { font-size: 12.5px; font-weight: 400; color: var(--muted); white-space: nowrap; min-height: 1.3em; }
+.dock-more { --tint: var(--muted); }
+.more-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.more-grid .dock-btn { background: var(--card); padding: 14px 2px 10px; }
+
+@media (max-width: 879px) {
+  .dock-btn.wide-only { display: none; }
+  .bottom:has(.dock) { border-top: 0; border-radius: 20px 20px 0 0; box-shadow: 0 -2px 14px rgba(26, 31, 24, .07); }
+  /* a sheet has its button at the bottom, so messages move to the top */
+  body:has(#logOverlay) .toast { bottom: auto; top: calc(12px + env(safe-area-inset-top)); }
+}
+@media (max-width: 359px) {
+  .dock { padding-left: 8px; padding-right: 8px; }
+  .dock-row { gap: 4px; }
+  .dock-btn { font-size: 13.5px; }
+  .dock-btn small { font-size: 11px; }
+  .totals b { font-size: 16px; }
+  .totals span span, .day-title p { font-size: 13px; }
+  .today .rhythm-legend { gap: 10px; font-size: 13px; }
+}
+
+/* a laptop: navigation, then every log button in one row that stays in view,
+   then the day and its entries side by side */
+@media (min-width: 880px) {
+  .wrap:has(.bottom) { padding-top: 88px; padding-bottom: 40px; }
+  .bottom { display: contents; }
+  .nav {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 5;
+    background: var(--card); border-bottom: 1px solid var(--line);
+  }
+  .nav-row { max-width: 960px; padding: 0 16px; gap: 4px; align-items: center; }
+  .nav-brand { display: flex; align-items: center; gap: 10px; flex: 1; font-weight: 700; font-size: 17px; }
+  .nav-brand .brand-mark { width: 34px; height: 34px; border-radius: 10px; }
+  .nav-item { flex: none; flex-direction: row; gap: 8px; min-height: 60px; padding: 0 16px; font-size: 15px; }
+  .page > .topbar { display: none; }
+
+  #view-app.today { display: flex; flex-direction: column; }
+  .today .dock {
+    order: -1; position: sticky; top: 61px; z-index: 4;
+    width: 100%; max-width: none; margin: -12px 0 14px; padding: 12px 0;
+    background: var(--bg);
+  }
+  .today .dock-btn { background: var(--card); padding: 12px 2px 9px; }
+  .today .dock-row .dock-more { display: none; }
+  .day-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .day-cols h2 { margin: 0 4px 8px; }
+  .day-band text { font-size: 10.5px; } /* the drawing scales up with the card */
+  .dock-btn:hover { background: var(--accent-soft); }
+  .evt:hover .e-label { color: var(--accent); }
+}

@@ -76,6 +76,10 @@ const elapsedMin = (e, nowWall) => (e.startWall == null ? 0
 
 // ---------- shared pieces ----------
 
+/** 'Saturday 12 December' */
+const fmtDayLong = (w) =>
+  `${DAYS_LONG[d(w).getUTCDay()]} ${d(w).getUTCDate()} ${MONTHS_LONG[d(w).getUTCMonth()]}`;
+
 export function enabledTypes(settings) {
   const raw = String(settings.enabled_types || '').trim();
   if (!raw) return new Set(ALL_TYPES);
@@ -84,6 +88,10 @@ export function enabledTypes(settings) {
 }
 
 const sideName = (s) => (s === 'L' ? 'left' : s === 'R' ? 'right' : 'both sides');
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+/** Whole minutes gone by since `w`. */
+const minSince = (w, nowWall) => Math.max(0, Math.floor((nowWall - w) / MS_PER_MIN));
 
 /** Sleep segments overlapping [start, end), as minutes from `start`, clipped
  *  to the window and to now (open sleeps run to now). Sorted by start. Feeds
@@ -170,18 +178,21 @@ export function targetDay(settings) {
 }
 
 // one readout per 15 minutes: fine enough for "by half past two", coarse
-// enough that a week of days adds ~2KB gzipped to the home payload
+// enough that a week of days adds only a few KB gzipped to the home payload
 const SCRUB_STEP = 15;
+
 const hm = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; // 1440 → "24:00"
 
 /**
- * The scrubber's data: 97 display-ready strings, one per 15-minute step
- * from 00:00 to 24:00 — what had gone down by that time of this day
- * ("By 14:30 · ≈420ml · 5 feeds · 3h 10m asleep"). The slider position IS
- * the index, so dragging is pure lookup on the client: all sums happen
- * here, once, and paging to another day compares the same clock time.
+ * The scrubber's data, one entry per 15-minute step from 00:00 to 24:00 —
+ * what had gone down by that time of this day. The slider position IS the
+ * index, so dragging is pure lookup on the client: all sums happen here,
+ * once, and paging to another day compares the same clock time.
+ * - `scrub`: one line of text ("By 14:30 · ≈420ml · 5 feeds").
+ * - `totals`: the same moment as [value, caption] pairs. A figure whose
+ *   activity is hidden and unused is left out.
  */
-function scrubPoints(events, s, assumedMl, nowWall) {
+function scrubPoints(events, s, assumedMl, nowWall, en) {
   const feeds = events
     .filter((e) => (e.type === 'feed' || e.type === 'bottle') &&
       e.startWall != null && e.startWall >= s && e.startWall < s + MS_PER_DAY)
@@ -194,7 +205,16 @@ function scrubPoints(events, s, assumedMl, nowWall) {
   const solids = solidMinutes(events, s, s + MS_PER_DAY);
   const segs = sleepSegments(events, s, s + MS_PER_DAY, nowWall);
 
+  const wet = startMinutes(events, ['wet'], s, s + MS_PER_DAY);
+  const dirty = startMinutes(events, ['dirty'], s, s + MS_PER_DAY);
+  const show = {
+    milk: en.has('feed') || en.has('bottle') || feeds.length > 0,
+    sleep: en.has('sleep') || segs.length > 0,
+    nappies: en.has('wet') || en.has('dirty') || wet.length + dirty.length > 0,
+  };
+
   const out = [];
+  const totals = [];
   for (let i = 0; i <= 96; i++) {
     const m = i * SCRUB_STEP;
     let ml = 0, n = 0, est = false;
@@ -206,16 +226,24 @@ function scrubPoints(events, s, assumedMl, nowWall) {
       (a, g) => a + Math.max(0, Math.min(g.b, m) - g.a), 0);
     const parts = [];
     if (ml) parts.push(`${est ? '≈' : ''}${ml}ml`);
-    if (n) parts.push(`${n} feed${n === 1 ? '' : 's'}`);
+    if (n) parts.push(plural(n, 'feed'));
     const meals = solids.filter((min) => min <= m).length;
-    if (meals) parts.push(`${meals} meal${meals === 1 ? '' : 's'}`);
+    if (meals) parts.push(plural(meals, 'meal'));
     if (sleepMin) parts.push(`${fmtMin(sleepMin)} asleep`);
     out.push(`By ${hm(m)} · ${parts.length ? parts.join(' · ') : 'nothing yet'}`);
+    const naps = segs.filter((g) => !g.night && g.a <= m).length;
+    const soiled = dirty.filter((min) => min <= m).length;
+    const nappies = soiled + wet.filter((min) => min <= m).length;
+    totals.push([
+      ...(show.milk ? [[`${est ? '≈' : ''}${ml} ml`, `in ${plural(n, 'feed')}`]] : []),
+      ...(show.sleep ? [[fmtMin(sleepMin), naps ? `asleep, ${plural(naps, 'nap')}` : 'asleep']] : []),
+      ...(show.nappies ? [[plural(nappies, 'nappy', 'nappies'), `${soiled} dirty`]] : []),
+    ]);
   }
-  return out;
+  return { scrub: out, totals };
 }
 
-/** 'Target: 2 of 4 naps · 5 of 7 feeds · 1 of 2 meals' — one day held against the plan.
+/** 'Plan: 2 of 4 naps, 5 of 7 feeds, 1 of 2 meals' — one day held against the plan.
  *  Counts come from the drawn shape, so an open nap counts the moment it
  *  starts, exactly like the band shows it. */
 function planLine(shape, target) {
@@ -225,7 +253,7 @@ function planLine(shape, target) {
   }
   if (target.feedCount) parts.push(`${shape.feeds.length} of ${target.feedCount} feeds`);
   if (target.solidCount) parts.push(`${shape.solids.length} of ${target.solidCount} meal${target.solidCount === 1 ? '' : 's'}`);
-  return 'Target: ' + parts.join(' · ');
+  return 'Plan: ' + parts.join(', ');
 }
 
 // For solids the side column stores how much was eaten (a shared sheet is a
@@ -268,6 +296,87 @@ function medChips(events) {
   return chips;
 }
 
+/** The last bottle as offered (what was left over belongs to that feed, not
+ *  the next one) — the quick log's one-tap preset. Null before the first. */
+function lastBottle(events) {
+  const e = events.find((x) => x.type === 'bottle' && (x.amountMl || x.formulaMl));
+  if (!e) return null;
+  const what = [e.amountMl && `${e.amountMl}ml milk`, e.formulaMl && `${e.formulaMl}ml formula`];
+  return { label: `Last: ${what.filter(Boolean).join(' + ')}`,
+    amountMl: e.amountMl || null, formulaMl: e.formulaMl || null };
+}
+
+/** The newest event of each type that has already started, newest first. */
+function newestOfEach(events, nowWall) {
+  const found = new Map();
+  for (const e of events) {
+    if (!found.has(e.type) && e.startWall != null && e.startWall <= nowWall) found.set(e.type, e);
+  }
+  return [...found.values()];
+}
+
+/** The two facts worth reading first: asleep or awake and for how long, and
+ *  when the baby last ate. Either is absent until there is data for it. */
+function nowStatus(events, newest, en, nowWall) {
+  const out = [];
+  const push = (k, label, w, sub) =>
+    out.push({ k, label, value: fmtMin(minSince(w, nowWall)), sub });
+  if (en.has('sleep')) {
+    let asleep = null, woke = 0;
+    for (const e of events) {
+      if (e.type !== 'sleep' || e.startWall == null || e.startWall > nowWall) continue;
+      if (!e.endWall) { asleep = e; break; }
+      if (e.endWall <= nowWall) woke = Math.max(woke, e.endWall);
+    }
+    const from = asleep ? asleep.startWall : woke;
+    if (from) push('sleep', asleep ? 'Asleep' : 'Awake', from, `since ${fmtTime(from)}`);
+  }
+  const last = newest.find((e) => e.type === 'feed' || e.type === 'bottle');
+  if (last && (en.has('feed') || en.has('bottle'))) {
+    const how = last.type === 'bottle' ? 'Bottle' : last.side ? cap(sideName(last.side)) : 'Breast';
+    push('feed', last.type === 'feed' && !last.endWall ? 'Feeding' : 'Last feed',
+      last.startWall, `${how}, ${fmtTime(last.startWall)}`);
+  }
+  return out;
+}
+
+/** Is `nowWall` inside the family's night window? */
+function inNight(settings, nowWall) {
+  const { startMin: a, endMin: b } = nightWindow(settings);
+  const m = Math.floor((nowWall - dayStart(nowWall)) / MS_PER_MIN);
+  return a > b ? m >= a || m < b : m >= a && m < b;
+}
+
+/**
+ * The logging buttons: `main` is what everyone reaches for (up to five), `more`
+ * the rest (behind one button on a phone, all in view on a laptop). Wet and
+ * dirty share a button. `sub` is its own status: the next side, or the time
+ * since the last one. `nextSide` is the breast to offer next, if known.
+ */
+function buildDock(newest, nextSide, settings, en, nowWall) {
+  const since = (...types) => {
+    const e = newest.find((x) => types.includes(x.type));
+    if (!e) return '';
+    if ((TYPES[e.type] || {}).timed && !e.endWall) return 'Running';
+    const min = minSince(e.type === 'sleep' ? e.endWall : e.startWall, nowWall);
+    return min < 1440 ? fmtMin(min) : `${Math.floor(min / 1440)}d`;
+  };
+  const nappies = ['wet', 'dirty'].filter((k) => en.has(k));
+  const all = [
+    { key: 'feed', label: 'Breast',
+      sub: nextSide ? `${cap(sideName(nextSide))} next` : since('feed') },
+    { key: 'bottle', label: 'Bottle' },
+    { key: 'sleep', label: inNight(settings, nowWall) ? 'Night' : 'Nap' },
+    ...(nappies.length ? [{ key: nappies.length === 2 ? 'nappies' : nappies[0],
+      label: 'Nappy', sub: since(...nappies) }] : []),
+    ...['solid', 'pump', 'play', 'med', 'milestone', 'mood']
+      .map((key) => ({ key, label: key === 'med' ? 'Medicine' : TYPES[key].short })),
+  ].filter((b) => b.key === 'nappies' || en.has(b.key))
+    .map((b) => ({ sub: since(b.key), ...b }));
+  // five fit across a phone; a lone leftover isn't worth a "More" button
+  return all.length <= 5 ? { main: all, more: [] } : { main: all.slice(0, 4), more: all.slice(4) };
+}
+
 // Free-text fields (notes, the email local-part of loggedBy) travel as raw
 // data; the client HTML-escapes at its single render boundary. Escaping here
 // too would double-escape (a note "a & b" would display as "a &amp; b"), so
@@ -288,17 +397,18 @@ export function rawEvent(e) {
   };
 }
 
-function eventDetails(e) {
+function eventDetails(e, { dur = '', showBy = false } = {}) {
   const parts = [];
   if (e.type === 'solid') {
     // notes already carry the food, so only the eaten amount is added here
+    if (e.notes) parts.push(e.notes);
     if (EATEN[e.side]) parts.push(EATEN[e.side]);
   } else if (e.type === 'sleep') {
     // naps are the unmarked default — only 'night' is worth a word
     if (e.side === 'night') parts.push('night');
   } else if (e.type === 'mood') {
     if (MOODS[e.side]) parts.push(`${MOODS[e.side].emoji} ${MOODS[e.side].word}`);
-  } else if (e.side && e.type !== 'bottle') parts.push(sideName(e.side));
+  } else if (e.side && e.type !== 'bottle') parts.push(cap(sideName(e.side)));
   if (e.type === 'bottle') {
     // an unfinished bottle logs what actually went down, not the recipe
     const b = bottleTaken(e);
@@ -310,8 +420,9 @@ function eventDetails(e) {
   } else if (e.amountMl) {
     parts.push(`${e.amountMl}ml`);
   }
-  if (e.notes) parts.push(e.notes);
-  if (e.loggedBy) parts.push('by ' + e.loggedBy.split('@')[0]);
+  if (dur) parts.push(dur);
+  if (e.notes && e.type !== 'solid') parts.push(e.notes);
+  if (showBy && e.loggedBy) parts.push('by ' + e.loggedBy.split('@')[0]);
   return parts.join(' · ');
 }
 
@@ -333,37 +444,39 @@ function firstDayOf(events, today) {
  *  bedtime day; the running copy is on the open-timers card anyway). */
 function dayEntries(events, s, nowWall) {
   const end = s + MS_PER_DAY;
-  return events
-    .filter((e) => e.startWall != null && e.startWall >= s && e.startWall < end)
+  const list = events.filter((e) => e.startWall != null && e.startWall >= s && e.startWall < end);
+  // who logged it only matters on a day more than one person did
+  const showBy = new Set(list.map((e) => e.loggedBy).filter(Boolean)).size > 1;
+  return list
     .map((e) => {
       const t = TYPES[e.type] || { label: e.type, emoji: '❓', timed: false };
       const running = t.timed && !e.endWall;
       return {
         id: e.id, type: e.type, emoji: t.emoji, label: t.label,
-        details: eventDetails(e),
+        details: eventDetails(e, { showBy, dur: running ? `${fmtMin(elapsedMin(e, nowWall))} so far`
+          : e.durationMin != null ? fmtMin(e.durationMin) : '' }),
         time: fmtTime(e.startWall),
-        dur: running ? fmtMin(elapsedMin(e, nowWall)) + '…'
-          : e.durationMin != null ? fmtMin(e.durationMin) : '',
         raw: rawEvent(e),
       };
     });
 }
 
+const NTH = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'];
+const COUNT = ['', 'one', 'two', 'three', 'four', 'five', 'six'];
+
 /**
- * The "up next" ghosts for today's list: the coming feed, the coming solids
- * meal AND the coming sleep, suggested from the plan's RHYTHM anchored to the day as it
+ * What today's "up next" card suggests: whichever comes first of the next
+ * feed, the next solids meal and the next sleep, worked out from the plan's RHYTHM anchored to the day as it
  * actually went. Babies rarely follow the clock, so the plan's wake window
  * is measured from the real last wake-up and the plan's feed gap from the
  * real last feed — the suggestions drift with the day instead of nagging
- * about a timetable the morning already broke. Ordered furthest-first:
- * the list is newest-first, so time keeps decreasing down the page and the
- * closest suggestion sits right above the latest real entry. Null without
+ * about a timetable the morning already broke. Null without
  * a plan, or when nothing sensible is left to suggest today.
  */
 function upNext(events, s, en, target, nw, nowWall) {
   if (!target) return null;
   const nowMin = Math.round((nowWall - s) / MS_PER_MIN);
-  const cands = []; // on a tie the sort below keeps the feed nearest now
+  const cands = [];
 
   // feeds: the real last feed + the plan's gap at that point of the day
   // (the gap after the planned feed nearest to it); quiet once the day has
@@ -373,7 +486,7 @@ function upNext(events, s, en, target, nw, nowWall) {
     const had = events.filter((e) => (e.type === 'feed' || e.type === 'bottle') &&
       e.startWall != null && e.startWall >= s && e.startWall <= nowWall);
     if (!had.length) {
-      cands.push({ type: 'feed', label: 'Feed', min: plan[0] });
+      cands.push({ type: 'feed', title: 'Next feed', min: plan[0] });
     } else if (had.length < plan.length) {
       const last = Math.round((Math.max(...had.map((e) => e.startWall)) - s) / MS_PER_MIN);
       let i = 0;
@@ -381,7 +494,7 @@ function upNext(events, s, en, target, nw, nowWall) {
         if (Math.abs(plan[j] - last) < Math.abs(plan[i] - last)) i = j;
       }
       const gap = plan[i + 1] != null ? plan[i + 1] - plan[i] : plan[i] - plan[i - 1];
-      cands.push({ type: 'feed', label: 'Feed', min: last + gap });
+      cands.push({ type: 'feed', title: 'Next feed', min: last + gap });
     }
   }
 
@@ -396,7 +509,7 @@ function upNext(events, s, en, target, nw, nowWall) {
     const had = solidMinutes(events, s, nowWall + 1);
     if (!had.length) {
       const due = meals.filter((min) => min <= nowMin);
-      cands.push({ type: 'solid', label: 'Solids', min: due.length ? due[due.length - 1] : meals[0] });
+      cands.push({ type: 'solid', title: 'Next solids', min: due.length ? due[due.length - 1] : meals[0] });
     } else if (had.length < meals.length) {
       const last = had[had.length - 1];
       let i = 0;
@@ -405,7 +518,7 @@ function upNext(events, s, en, target, nw, nowWall) {
       }
       // the last planned meal is already eaten → nothing more to suggest
       if (meals[i + 1] != null) {
-        cands.push({ type: 'solid', label: 'Solids',
+        cands.push({ type: 'solid', title: 'Next solids',
           min: Math.min(last + meals[i + 1] - meals[i], lastCall) });
       }
     }
@@ -429,21 +542,23 @@ function upNext(events, s, en, target, nw, nowWall) {
     const next = done < naps.length
       ? wake + Math.max(0, naps[done].a - (done ? naps[done - 1].b : nw.endMin))
       : Infinity;
-    if (next < nw.startMin) cands.push({ type: 'sleep', label: 'Nap', min: next });
-    else cands.push({ type: 'sleep', label: 'Night sleep', min: nw.startMin });
+    if (next < nw.startMin) cands.push({ type: 'sleep', title: 'Next nap', side: '', action: 'Start nap', min: next,
+      note: `${NTH[done] || `Number ${done + 1}`} of ${COUNT[naps.length] || naps.length} planned` });
+    else cands.push({ type: 'sleep', title: 'Night sleep', side: 'night', action: 'Start night',
+      min: nw.startMin });
   }
 
-  const tieRank = { sleep: 0, solid: 1, feed: 2 };
-  const rows = cands
-    .filter((c) => c.min < 1440) // past midnight — tomorrow's business
-    .sort((a, b) => b.min - a.min || tieRank[a.type] - tieRank[b.type])
-    .map((c) => ({
-      type: c.type, label: c.label,
-      details: c.min <= nowMin ? 'up next · any time now'
-        : `up next · in ${fmtMin(c.min - nowMin)}`,
-      time: `~${hm(c.min)}`,
-    }));
-  return rows.length ? rows : null;
+  const tieRank = { feed: 0, solid: 1, sleep: 2 };
+  const [c] = cands
+    .filter((x) => x.min < 1440) // past midnight — tomorrow's business
+    .sort((a, b) => a.min - b.min || tieRank[a.type] - tieRank[b.type]);
+  return c ? {
+    type: c.type,
+    title: `${c.title} around ${hm(c.min)}`,
+    details: c.min <= nowMin ? 'Any time now' : c.note || `In ${fmtMin(c.min - nowMin)}`,
+    // a sleep can be started from the card
+    ...(c.action && { action: c.action, side: c.side }),
+  } : null;
 }
 
 /**
@@ -454,16 +569,21 @@ function upNext(events, s, en, target, nw, nowWall) {
  */
 function dayPayload(events, s, { en, assumedMl, nowWall, today, firstDay, target, nw }) {
   const isToday = s === today;
-  const shape = dayShape(events, s, nowWall);
+  // the builders below walk their events many times: give them this day's
+  // (and sleeps reaching into it), not the whole history
+  const near = events.filter((e) => e.startWall != null && e.startWall < s + MS_PER_DAY &&
+    (e.startWall >= s || (e.type === 'sleep' && (e.endWall || nowWall) > s)));
+  const shape = dayShape(near, s, nowWall);
   return {
     date: wallMsToDate(s),
     name: fmtDay(s, nowWall),
+    long: fmtDayLong(s),
     today: isToday,
     ...shape,
-    mood: dayMood(events, s),
+    mood: dayMood(near, s),
     rows: summaryRows(events, s, en, assumedMl, nowWall, isToday),
-    entries: dayEntries(events, s, nowWall),
-    scrub: scrubPoints(events, s, assumedMl, nowWall),
+    entries: dayEntries(near, s, nowWall),
+    ...scrubPoints(near, s, assumedMl, nowWall, en),
     plan: target ? planLine(shape, target) : null,
     upNext: isToday ? upNext(events, s, en, target, nw, nowWall) : null,
     prev: s > firstDay ? wallMsToDate(s - MS_PER_DAY) : null,
@@ -476,13 +596,11 @@ function dayPayload(events, s, { en, assumedMl, nowWall, today, firstDay, target
 export function buildHome(events, settings, nowWall) {
   const en = enabledTypes(settings);
   const isTimed = (e) => (TYPES[e.type] || {}).timed;
-  const nw = d(nowWall);
-  const topDate = `${DAYS_LONG[nw.getUTCDay()]} ${nw.getUTCDate()} ${MONTHS_LONG[nw.getUTCMonth()]}`;
+  const topDate = fmtDayLong(nowWall);
 
   // form metadata: the type grid and the side suggestion
   const types = Object.entries(TYPES).map(([key, t]) => ({
     key, label: t.label, short: t.short, emoji: t.emoji, timed: t.timed,
-    enabled: en.has(key),
   }));
   let sideHint = null;
   const lastSide = events.find((e) => e.type === 'feed' && e.side);
@@ -513,6 +631,7 @@ export function buildHome(events, settings, nowWall) {
       };
     });
 
+  const newest = newestOfEach(events, nowWall);
   const plan = targetDay(settings);
   return {
     topDate,
@@ -536,6 +655,9 @@ export function buildHome(events, settings, nowWall) {
     solidFoods: en.has('solid') ? foodChips(events) : [],
     foodFallbackEmoji: FALLBACK_EMOJI, // for foods typed into the quick-log
     medChips: en.has('med') ? medChips(events) : [],
+    lastBottle: lastBottle(events),
+    status: nowStatus(events, newest, en, nowWall),
+    dock: buildDock(newest, sideHint.suggest, settings, en, nowWall),
     open,
     summary: buildSummary(events, settings, nowWall),
   };
@@ -625,7 +747,7 @@ function summaryRows(events, s, en, assumedMl, nowWall, isToday) {
     pushRow('sleep', '😴', 'Sleep',
       !isToday ? ''
         : sleepingNow ? 'sleeping now'
-        : lastWake ? 'awake for ' + fmtMin(Math.max(0, Math.floor((nowWall - lastWake.endWall) / MS_PER_MIN))) : '',
+        : lastWake ? 'awake for ' + fmtMin(minSince(lastWake.endWall, nowWall)) : '',
       [sleepMin ? fmtMin(sleepMin) : '']);
     if (nightMin) {
       pushSub('Night', fmtMin(nightMin));

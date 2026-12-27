@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, DEMO } from '../api.js';
+import { api, localNowIso, DEMO } from '../api.js';
 import { useHome } from '../useHome.js';
 import { useDay } from '../useDay.js';
 import { useToast } from '../components/Toast.jsx';
@@ -8,11 +8,12 @@ import { Chrome } from '../components/Chrome.jsx';
 import { OpenTimers } from '../components/OpenTimers.jsx';
 import { QuickLog } from '../components/QuickLog.jsx';
 import { DaySummary } from '../components/DaySummary.jsx';
-import { EntryList } from '../components/EntryList.jsx';
+import { EntryList, UpNext } from '../components/EntryList.jsx';
 import { EditModal } from '../components/EditModal.jsx';
 import { SettingsModal } from '../components/SettingsModal.jsx';
 import { ShareModal } from '../components/ShareModal.jsx';
 import { ReauthBanner } from '../components/ReauthBanner.jsx';
+import { SlidersIcon, TypeIcon } from '../components/icons.jsx';
 
 export function Tracker() {
   const { home, status, needsReauth, load, run } = useHome();
@@ -23,11 +24,10 @@ export function Tracker() {
   const [shareOpen, setShareOpen] = useState(false);
 
   const err = (msg) => showToast(msg, { error: true });
-  const toast = (msg, undo) => showToast(msg, { undo });
 
   if (!home) {
     return (
-      <Chrome>
+      <Chrome today>
         {needsReauth ? <ReauthBanner />
           : <p className={'status' + (status.startsWith('Failed') ? ' error' : '')}>{status}</p>}
       </Chrome>
@@ -64,28 +64,72 @@ export function Tracker() {
 
   const wrappedRun = DEMO ? (() => { demoBlock(); return Promise.resolve(null); }) : runWrite;
 
+  /** Save a new entry; the toast can take it back. False when it wasn't saved. */
+  const log = async (body, message) => {
+    const resp = await wrappedRun(() => api('/api/events', { method: 'POST', body }), err);
+    if (!resp) return false;
+    showToast(message, { undo: async () => {
+      const gone = await wrappedRun(() => api(`/api/events/${resp.id}`, { method: 'DELETE' }), err);
+      if (gone) showToast('Entry removed.');
+    } });
+    return true;
+  };
+
+  const { day, today } = dayState;
+  const { summary } = home;
+
   return (
-    <Chrome topDate={home.topDate} sheetUrl={home.sheetUrl} onSettings={() => setSettingsOpen(true)}>
+    <Chrome today dock={(
+      <QuickLog home={home} onLog={log} onError={err}>
+        <OpenTimers open={home.open} onEdit={setEditing} onStop={stop} />
+      </QuickLog>
+    )}>
       {needsReauth && <ReauthBanner />}
 
-      <div id="logView">
-        <div className="col-a">
-          <OpenTimers open={home.open} onEdit={setEditing} onStop={stop} />
-          <QuickLog home={home} run={wrappedRun} onError={err} onLogged={toast} />
-          <h2>Day summary</h2>
-          <DaySummary summary={home.summary} day={dayState.day} nav={dayState}
-            onEditNursing={() => setSettingsOpen(true)} />
+      <header className="day-head">
+        <div className="day-title">
+          <h1>{summary.empty ? 'Today' : day ? `${day.name}${day.mood ? ` ${day.mood}` : ''}` : '…'}</h1>
+          <p>{day?.long || home.topDate}</p>
+          {/* invisible overlay: tapping the day opens the OS date picker.
+              Mobile opens it from any tap; desktop only opens it from the
+              (invisible) calendar icon, hence the explicit showPicker() */}
+          {!summary.empty && (
+            <input type="date" aria-label="Pick a day"
+              value={day ? day.date : today.date}
+              min={summary.firstDate} max={today.date}
+              onClick={(e) => { try { e.target.showPicker?.(); } catch { /* keeps focus; arrows still work */ } }}
+              onChange={(e) => { if (e.target.value) dayState.go(e.target.value); }} />
+          )}
         </div>
-        <div className="col-b">
-          {/* the list follows the day picked in the summary (default today) */}
-          <h2>{dayState.day ? dayState.day.name : 'Today'}</h2>
-          <EntryList day={dayState.day} onEdit={setEditing} />
+        <button className="icon-btn" aria-label="Previous day" disabled={!day?.prev}
+          onClick={dayState.prev}><TypeIcon k="prev" /></button>
+        <button className="icon-btn" aria-label="Next day" disabled={summary.empty || (day ? !day.next : false)}
+          onClick={dayState.next}><TypeIcon k="next" /></button>
+        <button className="icon-btn" aria-label="Settings"
+          onClick={() => setSettingsOpen(true)}><SlidersIcon /></button>
+      </header>
+
+      {/* one column on a phone, side by side on a laptop */}
+      <div className="day-cols">
+        <div>
+          <DaySummary home={home} day={day} error={dayState.error}
+            onEditNursing={() => setSettingsOpen(true)} />
+          <UpNext next={day?.upNext}
+            onStart={(side) => log({ type: 'sleep', side, start: localNowIso(), notes: '' },
+              `${side ? 'Night sleep' : 'Nap'} started ✓`)} />
+        </div>
+        <div>
+          {day && <h2>Entries</h2>}
+          <EntryList day={day} onEdit={setEditing} />
         </div>
       </div>
 
       <div className="footer-actions">
         <button className="linkish"
           onClick={() => { dayState.invalidate(); load(); }}>Refresh</button>
+        {home.sheetUrl && !DEMO && (
+          <a className="linkish" href={home.sheetUrl} target="_blank" rel="noopener">Data ↗</a>
+        )}
         {/* guests joined someone else's sheet: sharing and sheet management
             belong to the Google-signed-in family members */}
         {!home.guest && (

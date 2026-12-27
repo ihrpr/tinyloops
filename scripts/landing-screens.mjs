@@ -14,7 +14,7 @@ const OUT = 'web/public/screens';
 
 // [path, file name, selector that means the view has finished drawing]
 const PAGES = [
-  ['/?demo', 'log', '.type-btn'],
+  ['/?demo', 'log', '.dock-btn'],
   ['/stats?demo', 'stats', '.recharts-bar-rectangle'],
   ['/growth?demo', 'growth', '.recharts-line-dot'],
   ['/milestones?demo', 'milestones', '.ms-item'],
@@ -49,7 +49,7 @@ for (const [path, name, ready] of PAGES) {
 
 // the day-strip widget: the log view scrolled so the Day summary owns the frame
 await page.goto('/?demo');
-await page.locator('h2', { hasText: 'Day summary' })
+await page.locator('#summary')
   .evaluate((el) => window.scrollTo(0, el.offsetTop - 10));
 await shoot('rhythm');
 

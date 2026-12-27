@@ -114,7 +114,6 @@ describe('buildHome', () => {
 
   it('hides disabled types from the grid but keeps their data', () => {
     const h = buildHome(events, { ...SETTINGS, enabled_types: 'feed,wet' }, NOW);
-    expect(h.types.filter((t) => t.enabled).map((t) => t.key)).toEqual(['feed', 'wet']);
     expect(h.settings.enabledTypes).toEqual(['feed', 'wet']);
   });
 
@@ -210,7 +209,7 @@ describe('buildDay', () => {
     expect(day.today).toBe(false);
     expect(day.entries).toHaveLength(2);
     expect(day.entries.map((e) => e.time)).toEqual(['10:00', '09:00']);
-    expect(day.entries[1].details).toBe('left · by partner');
+    expect(day.entries[1].details).toBe('Left · 20m');
     // the same summary layout the home widget shows, minus now-statuses
     expect(day.rows.find((r) => r.label === 'Milk').value).toBe('≈60ml');
     expect(day.rows.find((r) => r.label === 'Nappies').value).toBe('1 wet · 0 dirty');
@@ -350,7 +349,6 @@ describe('medicines', () => {
     const entry = today.entries.find((e) => e.type === 'med');
     expect(entry.label).toBe('Medicine');
     expect(entry.details).toContain('Calpol 2.5 ml');
-    expect(entry.dur).toBe(''); // untimed
   });
 
   it('chips the recent medicines, newest first, deduped case-insensitively', () => {
@@ -434,12 +432,12 @@ describe('target day — the plan from settings', () => {
   it('holds each day against the plan', () => {
     const h = buildHome(events, PLAN, NOW);
     const today = h.summary.days[h.summary.days.length - 1];
-    expect(today.plan).toBe('Target: 2 of 3 naps · 2 of 6 feeds');
+    expect(today.plan).toBe('Plan: 2 of 3 naps, 2 of 6 feeds');
   });
 
   it('pages fetched from /api/days carry the plan line too', () => {
     const d = buildDay(events, isoToWallMs('2026-08-29'), NOW, PLAN);
-    expect(d.plan).toBe('Target: 2 of 3 naps · 2 of 6 feeds');
+    expect(d.plan).toBe('Plan: 2 of 3 naps, 2 of 6 feeds');
   });
 
   it('skips junk tokens in a hand-edited cell instead of breaking', () => {
@@ -455,7 +453,7 @@ describe('target day — the plan from settings', () => {
 
   it('a feeds-only plan skips the naps part', () => {
     const h = buildHome(events, { ...SETTINGS, target_feeds: '07:00, 19:00' }, NOW);
-    expect(h.summary.days[h.summary.days.length - 1].plan).toBe('Target: 2 of 2 feeds');
+    expect(h.summary.days[h.summary.days.length - 1].plan).toBe('Plan: 2 of 2 feeds');
   });
 
   it('echoes the stored plan strings for the settings form', () => {
@@ -491,32 +489,28 @@ describe('up next — the plan suggesting today’s next sleep or feed', () => {
     expect(today(base, SETTINGS)).toBeNull();
   });
 
-  it('suggests both the coming feed and the coming sleep, furthest first', () => {
+  it('suggests whichever of the coming feed and sleep is nearer', () => {
     // last feed 10:10 + the plan’s gap at that hour (10:00→13:15) = 13:25,
     // not the plan’s own 13:15 — by 14:00 already due; woke 13:00 + the
     // plan’s third wake window (13:15→15:00) puts the nap at 14:45. The
-    // list is newest-first, so the later nap rides above the closer feed
-    expect(today(base)).toEqual([
-      { type: 'sleep', label: 'Nap', details: 'up next · in 45m', time: '~14:45' },
-      { type: 'feed', label: 'Feed', details: 'up next · any time now', time: '~13:25' },
-    ]);
+    // feed is nearer, so it is the one suggested
+    expect(today(base)).toEqual({ type: 'feed', title: 'Next feed around 13:25',
+      details: 'Any time now' });
   });
 
   it('anchors the plan’s wake window to the real last wake-up', () => {
     const fed = [...base, ev('feed', '2026-08-29T13:10', { durationMin: 10, side: 'R' })];
     // the next feed moves out to 15:55, so the 14:45 nap is now the closer one
-    expect(today(fed)).toEqual([
-      { type: 'feed', label: 'Feed', details: 'up next · in 1h 55m', time: '~15:55' },
-      { type: 'sleep', label: 'Nap', details: 'up next · in 45m', time: '~14:45' },
-    ]);
+    expect(today(fed)).toEqual({ type: 'sleep', title: 'Next nap around 14:45',
+      details: 'Third of three planned', action: 'Start nap', side: '' });
   });
 
   it('suggests no sleep while one is running', () => {
     const asleep = [...base,
       ev('feed', '2026-08-29T13:10', { durationMin: 10, side: 'R' }),
       ev('sleep', '2026-08-29T13:40', { open: true })];
-    expect(today(asleep)).toEqual([{ type: 'feed', label: 'Feed',
-      details: 'up next · in 1h 55m', time: '~15:55' }]);
+    expect(today(asleep)).toEqual({ type: 'feed', title: 'Next feed around 15:55',
+      details: 'In 1h 55m' });
   });
 
   it('after the last planned nap, the night is the next sleep', () => {
@@ -525,10 +519,8 @@ describe('up next — the plan suggesting today’s next sleep or feed', () => {
       ev('feed', '2026-08-29T13:10', { durationMin: 10, side: 'R' }),
       ev('bottle', '2026-08-29T16:10', { amountMl: 120 }),
       ev('feed', '2026-08-29T19:15', { durationMin: 10, side: 'L' })];
-    expect(today(evening, PLAN, isoToWallMs('2026-08-29T19:25'))).toEqual([
-      { type: 'feed', label: 'Feed', details: 'up next · in 3h 10m', time: '~22:35' },
-      { type: 'sleep', label: 'Night sleep', details: 'up next · in 5m', time: '~19:30' },
-    ]);
+    expect(today(evening, PLAN, isoToWallMs('2026-08-29T19:25'))).toEqual({ type: 'sleep', title: 'Night sleep around 19:30',
+      details: 'In 5m', action: 'Start night', side: 'night' });
   });
 
   it('goes quiet when the plan is spent and the night has begun', () => {
@@ -543,10 +535,8 @@ describe('up next — the plan suggesting today’s next sleep or feed', () => {
 
   it('a fresh day suggests the plan’s own first feed and nap', () => {
     expect(today([ev('wet', '2026-08-28T10:00')], PLAN, isoToWallMs('2026-08-29T06:30')))
-      .toEqual([
-        { type: 'sleep', label: 'Nap', details: 'up next · in 2h', time: '~08:30' },
-        { type: 'feed', label: 'Feed', details: 'up next · in 30m', time: '~07:00' },
-      ]);
+      .toEqual({ type: 'feed', title: 'Next feed around 07:00',
+      details: 'In 30m' });
   });
 
   it('past days carry no suggestion', () => {
@@ -556,10 +546,9 @@ describe('up next — the plan suggesting today’s next sleep or feed', () => {
 
   it('a disabled type is never suggested', () => {
     const fed = [...base, ev('feed', '2026-08-29T13:10', { durationMin: 10, side: 'R' })];
-    // sleep hidden → only the feed ghost remains
+    // sleep hidden → only the feed remains
     const upNext = today(fed, { ...PLAN, enabled_types: 'feed,bottle' });
-    expect(upNext).toHaveLength(1);
-    expect(upNext[0].type).toBe('feed');
+    expect(upNext.type).toBe('feed');
   });
 });
 
@@ -592,22 +581,25 @@ describe('solids in the day band and the plan', () => {
   it('a solids-only plan ships a target, a count and the settings echo', () => {
     const h = buildHome([lunch], PLAN, NOW);
     expect(h.summary.target.solids).toEqual([480, 720, 1020]);
-    expect(h.summary.days.at(-1).plan).toBe('Target: 1 of 3 meals');
+    expect(h.summary.days.at(-1).plan).toBe('Plan: 1 of 3 meals');
     expect(h.settings.targetSolids).toBe('17:00, 08:00, 12:00');
     expect(h.settings.targetSolidCount).toBe(3);
   });
 
-  const nextMeal = (...args) => today(...args).upNext?.find((u) => u.type === 'solid');
+  const nextMeal = (...args) => {
+    const { upNext } = today(...args);
+    return upNext?.type === 'solid' ? upNext : undefined;
+  };
 
   it('suggests the next meal from the last real one', () => {
     // lunch 12:30 + the plan's 5h gap to dinner
-    expect(nextMeal([breakfast, lunch])).toEqual({ type: 'solid', label: 'Solids',
-      details: 'up next · in 3h 30m', time: '~17:30' });
+    expect(nextMeal([breakfast, lunch])).toEqual({ type: 'solid', title: 'Next solids around 17:30',
+      details: 'In 3h 30m' });
   });
 
   it('with no meal yet, suggests the first — or the latest one due', () => {
-    expect(nextMeal([wet], PLAN, at('07:00')).time).toBe('~08:00');
-    expect(nextMeal([wet], PLAN, at('12:10')).time).toBe('~12:00');
+    expect(nextMeal([wet], PLAN, at('07:00')).title).toBe('Next solids around 08:00');
+    expect(nextMeal([wet], PLAN, at('12:10')).title).toBe('Next solids around 12:00');
   });
 
   it('goes quiet after dinner, after bedtime, and when solids are hidden', () => {
@@ -644,7 +636,7 @@ describe('unfinished bottles (leftover_ml column)', () => {
   it('the log entry says what the baby actually took', () => {
     const h = buildHome([bottle], SETTINGS, NOW);
     const today = h.summary.days[h.summary.days.length - 1];
-    expect(today.entries[0].details).toBe('took 90ml of 120ml · by partner');
+    expect(today.entries[0].details).toBe('took 90ml of 120ml');
     // the edit modal still sees the offered amounts plus the leftover
     expect(today.entries[0].raw).toMatchObject(
       { amountMl: 80, formulaMl: 40, leftoverMl: 30 });
@@ -654,7 +646,7 @@ describe('unfinished bottles (leftover_ml column)', () => {
     const h = buildHome([ev('bottle', '2026-08-29T11:00',
       { amountMl: 80, formulaMl: 40 })], SETTINGS, NOW);
     const today = h.summary.days[h.summary.days.length - 1];
-    expect(today.entries[0].details).toBe('80ml milk · 40ml formula · by partner');
+    expect(today.entries[0].details).toBe('80ml milk · 40ml formula');
     expect(today.entries[0].raw.leftoverMl).toBeNull();
     expect(h.summary.rows.find((r) => r.label === 'Milk today').value).toBe('120ml');
   });
@@ -984,10 +976,10 @@ describe('milestones', () => {
 
   it('shows on the day summary and stays out of the grid until enabled', () => {
     const h = buildHome(events, SETTINGS, NOW);
-    expect(h.types.find((t) => t.key === 'milestone').enabled).toBe(false);
+    expect(h.settings.enabledTypes).not.toContain('milestone');
     expect(h.summary.rows.find((r) => r.label === 'Milestone').value).toBe('Rolled over');
     const on = buildHome(events, { ...SETTINGS, enabled_types: 'feed,milestone' }, NOW);
-    expect(on.types.find((t) => t.key === 'milestone').enabled).toBe(true);
+    expect(on.settings.enabledTypes).toContain('milestone');
   });
 });
 
@@ -1031,5 +1023,53 @@ describe('weaning chart', () => {
     const empty = buildWeaning([], { enabled_types: 'feed' }, NOW);
     expect(empty).toMatchObject({ enabled: false, meals: 0, headline: '0 foods tried', sub: '' });
     expect(empty.groups.some((g) => g.key === 'other')).toBe(false);
+  });
+});
+
+describe('quick log shortcuts', () => {
+  it('offers the last bottle as it was made, without the leftover', () => {
+    const h = buildHome(newestFirst([
+      ev('bottle', '2026-08-29T12:00', { amountMl: 150, formulaMl: 60, leftoverMl: 20 }),
+      ev('bottle', '2026-08-29T09:00', { amountMl: 90 }),
+    ]), SETTINGS, NOW);
+    expect(h.lastBottle).toEqual({ label: 'Last: 150ml milk + 60ml formula', amountMl: 150, formulaMl: 60 });
+    expect(buildHome([], SETTINGS, NOW).lastBottle).toBeNull();
+  });
+
+  it('gives each button its status, and tucks the less used ones away', () => {
+    const h = buildHome(newestFirst([
+      ev('feed', '2026-08-29T12:00', { side: 'L', durationMin: 10 }),
+      ev('bottle', '2026-08-27T09:00', { amountMl: 90 }),
+      ev('dirty', '2026-08-29T13:00'),
+      ev('sleep', '2026-08-29T09:00', { durationMin: 60 }),
+    ]), SETTINGS, NOW);
+    expect(h.dock.main.map((b) => [b.key, b.label, b.sub])).toEqual([
+      ['feed', 'Breast', 'Right next'], ['bottle', 'Bottle', '2d'],
+      ['sleep', 'Nap', '4h'], ['nappies', 'Nappy', '1h'],
+    ]);
+    expect(h.status.map((x) => `${x.label} ${x.value} ${x.sub}`)).toEqual([
+      'Awake 4h since 10:00', 'Last feed 2h Left, 12:00',
+    ]);
+    const few = buildHome([], { enabled_types: 'feed,wet,play' }, NOW).dock;
+    expect(few.main.map((b) => b.key)).toEqual(['feed', 'wet', 'play']);
+    expect(few.more).toEqual([]);
+  });
+
+  it('names who logged an entry only when more than one person did', () => {
+    const details = (by) => buildHome(newestFirst([
+      ev('wet', '2026-08-29T12:00', { by }), ev('wet', '2026-08-29T11:00'),
+    ]), SETTINGS, NOW).summary.days.at(-1).entries.map((e) => e.details);
+    expect(details('partner@example.com')).toEqual(['', '']);
+    expect(details('nan@example.com')).toEqual(['by nan', 'by partner']);
+  });
+
+  it('totals follow the time of day', () => {
+    const { totals } = buildHome(newestFirst([
+      ev('feed', '2026-08-29T08:00', { side: 'L', durationMin: 10 }),
+      ev('sleep', '2026-08-29T09:00', { durationMin: 60 }),
+      ev('dirty', '2026-08-29T13:00'),
+    ]), SETTINGS, NOW).summary.days.at(-1);
+    expect(totals[0]).toEqual([['0 ml', 'in 0 feeds'], ['0m', 'asleep'], ['0 nappies', '0 dirty']]);
+    expect(totals[96]).toEqual([['≈60 ml', 'in 1 feed'], ['1h', 'asleep, 1 nap'], ['1 nappy', '1 dirty']]);
   });
 });

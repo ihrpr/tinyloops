@@ -40,6 +40,11 @@ const PATHS = {
   baby: <><circle cx="12" cy="13" r="7.8" /><path d="M9.3 12.2h.01M14.7 12.2h.01" strokeWidth="2.6" /><path d="M9.4 15.6q2.6 2 5.2 0M12 5.2c0-1.6 1-2.2 2.1-2.2" /></>,
   milk: <><path d="M8 3.5h8l-1.3 15.6a2.3 2.3 0 0 1-2.3 2.1h-.8a2.3 2.3 0 0 1-2.3-2.1Z" /><path d="M9 10.5h6" /></>,
   nappies: <><path d="M4.5 8h15v2.2a7.5 7.5 0 0 1-15 0Z" /><path d="M4.5 8a3 3 0 0 1 3-2.5M19.5 8a3 3 0 0 0-3-2.5" /></>,
+  // navigation
+  today: <path d="M4 6.5h16M4 12h16M4 17.5h10" />,
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3.2" />,
+  prev: <path d="M14.5 5.5L8 12l6.5 6.5" />,
+  next: <path d="M9.5 5.5L16 12l-6.5 6.5" />,
   // sign-in feature extras
   timer: <><circle cx="12" cy="13" r="8" /><path d="M12 13V8.8M12 13l3 2.2M9.5 2.5h5" /></>,
   chart: <path d="M4.5 20.5V13M10 20.5V6.5M15.5 20.5v-9M21 20.5v-12M3 20.5h18" />,

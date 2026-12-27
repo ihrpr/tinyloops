@@ -44,5 +44,5 @@ export function useDay(home) {
   // a write can touch any day — drop the cache so the shown one refetches
   const invalidate = useCallback(() => setOlder({}), []);
 
-  return { day, error, go, prev, next, invalidate };
+  return { day, today, error, go, prev, next, invalidate };
 }

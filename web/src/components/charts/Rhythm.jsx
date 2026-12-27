@@ -6,10 +6,10 @@
 // drawing (hand-rolled SVG: neither view is a chart Recharts can express).
 
 const MIN_DAY = 1440;
-// axis ticks every 3h — 6h steps were too coarse to place a nap against
+// the week's axis ticks every 3h — 6h steps were too coarse to place a nap against
 const TICK_HOURS = [0, 3, 6, 9, 12, 15, 18, 21, 24];
 
-function fmtHm(min) {
+export function fmtHm(min) {
   const m = min % MIN_DAY;
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
@@ -36,7 +36,7 @@ export function Legend({ night, solids, now = true }) {
   );
 }
 
-const spanFill = (sp) => (sp.night ? 'var(--sleep-night)' : 'var(--accent)');
+const spanFill = (sp) => (sp.night ? 'var(--sleep-night)' : 'var(--sleep)');
 const spanName = (sp) => (sp.night ? 'Night sleep' : 'Sleep');
 
 /** True when any day's spans carry night-marked sleep. */
@@ -46,13 +46,13 @@ export const hasNight = (days) =>
 /** True when any day has a solids meal to draw. */
 export const hasSolids = (days) => days.some((day) => day.solids.length > 0);
 
-// solids are diamonds, milk feeds are circles: told apart by shape as well as
+// in the week's rows solids are diamonds, milk feeds are circles: told apart by shape as well as
 // colour, and both stay visible when a meal and a feed share a time
-function SolidMark({ x, y, r, strokeWidth, opacity, title }) {
+function SolidMark({ x, y, r, strokeWidth, title }) {
   return (
     <path d={`M${x} ${y - r}L${x + r} ${y}L${x} ${y + r}L${x - r} ${y}Z`}
       fill="var(--solid)" stroke="var(--card)" strokeWidth={strokeWidth}
-      strokeLinejoin="round" opacity={opacity}>
+      strokeLinejoin="round">
       <title>{title}</title>
     </path>
   );
@@ -60,61 +60,42 @@ function SolidMark({ x, y, r, strokeWidth, opacity, title }) {
 
 // ---- one day on a 24h line (the home summary widget) ----
 
+// the plan strip and the day share this width, so their hours line up
+const DAY_W = 326;
+const dayX = (min) => (min / MIN_DAY) * DAY_W;
+
 /** The family's planned day as a slim ghost strip: same 24h geometry as
- *  DayBand (rendered directly below it), so planned naps, feeds and solids
- *  line up with the real ones. No axis text or now line — the band below carries
- *  those for both. */
+ *  DayBand (rendered directly below it), so planned sleeps
+ *  line up with the real ones. */
 export function TargetBand({ target }) {
-  const W = 380, H = 12, y = 2, x0 = 10, x1 = W - 10, Ht = 16;
-  const X = (min) => x0 + (min / MIN_DAY) * (x1 - x0);
+  const H = 7;
   const naps = target.spans.filter((sp) => !sp.night).length;
   return (
-    <svg className="target-band" viewBox={`0 0 ${W} ${Ht}`} role="img"
+    <svg className="target-band" viewBox={`0 0 ${DAY_W} ${H}`} role="img"
       aria-label={`The plan: ${naps} naps, ${target.feeds.length} feeds and ${target.solids.length} solids meals on the same 24-hour line`}>
-      {TICK_HOURS.map((h) => (
-        <line key={h} x1={X(h * 60)} y1={0} x2={X(h * 60)} y2={Ht}
-          stroke="var(--line)" strokeWidth="1" />
-      ))}
-      <rect x={x0} y={y} width={x1 - x0} height={H} rx={4} fill="var(--chip)" />
+      <rect width={DAY_W} height={H} rx={3} fill="var(--track)" />
       {target.spans.map((sp, i) => (
-        <rect key={i} x={X(sp.a)} y={y + 1.5}
-          width={Math.max(X(sp.b) - X(sp.a), 3)} height={H - 3}
-          rx={2.5} fill={spanFill(sp)} opacity=".5">
+        <rect key={i} x={dayX(sp.a)}
+          width={Math.max(dayX(sp.b) - dayX(sp.a), 3)} height={H}
+          rx={2} fill={spanFill(sp)} opacity=".4">
           <title>{`Planned ${sp.night ? 'night' : 'nap'} ${fmtHm(sp.a)}–${fmtHm(sp.b)}`}</title>
         </rect>
-      ))}
-      {target.feeds.map((m, i) => (
-        <circle key={i} cx={X(m)} cy={y + H / 2} r="3.4" fill="var(--warm)"
-          opacity=".55" stroke="var(--card)" strokeWidth="1.2">
-          <title>{`Planned feed ${fmtHm(m)}`}</title>
-        </circle>
-      ))}
-      {target.solids.map((m, i) => (
-        <SolidMark key={i} x={X(m)} y={y + H / 2} r={4.4} strokeWidth={1.2}
-          opacity=".7" title={`Planned solids ${fmtHm(m)}`} />
       ))}
     </svg>
   );
 }
 
 export function DayBand({ day, nowMin, scrubMin, scrubText, onScrub }) {
-  const W = 380, H = 26, y = 8, x0 = 10, x1 = W - 10, Ht = 58;
-  const X = (min) => x0 + (min / MIN_DAY) * (x1 - x0);
-  const text = day.spans.length || day.feeds.length || day.solids.length
-    ? `${day.spans.length} sleeps, ${day.feeds.length} feeds and ${day.solids.length} solids meals on a 24-hour line`
-    : 'nothing logged';
+  const H = 32, y = 6, Ht = 60;
   // scrubbing is direct manipulation: tap or drag anywhere on the band.
   // Pointer x → minutes-of-day; the parent owns snapping and state. The
   // band doubles as the accessible slider (arrow keys step 15 minutes).
   const minAt = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const vx = ((e.clientX - r.left) / r.width) * W;
-    return Math.max(0, Math.min(MIN_DAY, ((vx - x0) / (x1 - x0)) * MIN_DAY));
+    return Math.max(0, Math.min(MIN_DAY, ((e.clientX - r.left) / r.width) * MIN_DAY));
   };
-  const scrubProps = onScrub && {
+  const slider = {
     tabIndex: 0,
-    role: 'slider',
-    'aria-label': 'Totals by this time of day — drag along the band',
     'aria-valuemin': 0,
     'aria-valuemax': MIN_DAY,
     'aria-valuenow': scrubMin ?? nowMin,
@@ -130,45 +111,39 @@ export function DayBand({ day, nowMin, scrubMin, scrubText, onScrub }) {
     },
   };
   return (
-    <svg className={'day-band' + (onScrub ? ' scrubbable' : '')}
-      viewBox={`0 0 ${W} ${Ht}`} role="img"
-      aria-label={`${day.name}: ${text}`} {...scrubProps}>
-      {TICK_HOURS.map((h) => (
-        <g key={h}>
-          <line x1={X(h * 60)} y1={y - 4} x2={X(h * 60)} y2={y + H + 6}
-            stroke="var(--line)" strokeWidth="1" />
-          {/* bare hours: nine HH:00 labels collide at phone width */}
-          <text x={X(h * 60)} y={Ht - 4} fontSize="10" fill="var(--muted)"
-            textAnchor={h === 0 ? 'start' : h === 24 ? 'end' : 'middle'}>
-            {h}
-          </text>
-        </g>
+    <svg className="day-band"
+      viewBox={`0 0 ${DAY_W} ${Ht}`} role="slider"
+      aria-label="Totals by this time of day — drag along the band" {...slider}>
+      {[0, 6, 12, 18, 24].map((h) => (
+        <text key={h} x={dayX(h * 60)} y={Ht - 5} fontSize="12" fill="var(--muted)"
+          textAnchor={h === 0 ? 'start' : h === 24 ? 'end' : 'middle'}>{h}</text>
       ))}
-      <rect x={x0} y={y} width={x1 - x0} height={H} rx={6} fill="var(--chip)" />
+      <rect y={y} width={DAY_W} height={H} rx={6} fill="var(--track)" />
       {/* bars, not pills: a short nap must read as a sliver, never a circle */}
       {day.spans.map((sp, i) => (
-        <rect key={i} x={X(sp.a)} y={y + 2}
-          width={Math.max(X(sp.b) - X(sp.a), 4)} height={H - 4}
-          rx={3} fill={spanFill(sp)}>
+        <rect key={i} x={dayX(sp.a)} y={y}
+          width={Math.max(dayX(sp.b) - dayX(sp.a), 3)} height={H}
+          rx={2} fill={spanFill(sp)}>
           <title>{`${spanName(sp)} ${fmtHm(sp.a)}–${fmtHm(sp.b)}`}</title>
         </rect>
       ))}
       {day.feeds.map((m, i) => (
-        <circle key={i} cx={X(m)} cy={y + H / 2} r="5" fill="var(--warm)"
-          stroke="var(--card)" strokeWidth="1.8">
+        <circle key={i} cx={dayX(m)} cy={y + H / 2} r="4.6" fill="var(--warm)"
+          stroke="var(--card)" strokeWidth="1.5">
           <title>{`Feed ${fmtHm(m)}`}</title>
         </circle>
       ))}
       {day.solids.map((m, i) => (
-        <SolidMark key={i} x={X(m)} y={y + H / 2} r={6.4} strokeWidth={1.8}
-          title={`Solids ${fmtHm(m)}`} />
+        <rect key={i} x={dayX(m) - 4.5} y={y + H / 2 - 4.5} width="9" height="9" rx="2"
+          fill="var(--solid)" stroke="var(--card)" strokeWidth="1.5">
+          <title>{`Solids ${fmtHm(m)}`}</title>
+        </rect>
       ))}
       {/* the scrub marker is the band's only line: it rides at Now until
-          dragged (the readout below names its time) */}
+          dragged (the caption above names its time) */}
       {scrubMin != null && (
-        <line x1={X(scrubMin)} y1={y - 5} x2={X(scrubMin)} y2={y + H + 5}
-          stroke="var(--ink)" strokeWidth="1.5" strokeDasharray="3 3"
-          strokeLinecap="round" opacity=".65">
+        <line x1={dayX(scrubMin)} y1={y - 4} x2={dayX(scrubMin)} y2={y + H + 4}
+          stroke="var(--ink)" strokeWidth="2" strokeLinecap="round">
           <title>{`By ${fmtHm(scrubMin)}`}</title>
         </line>
       )}

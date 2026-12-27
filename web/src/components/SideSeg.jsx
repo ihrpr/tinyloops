@@ -8,6 +8,7 @@ function Seg({ options, value, onChange }) {
         <button
           key={v}
           className={value === v ? 'on' : ''}
+          aria-pressed={value === v}
           onClick={() => onChange(value === v ? '' : v)}
         >{label}</button>
       ))}
@@ -41,4 +42,11 @@ const MOOD_OPTS = [['good', '😊 Good'], ['mixed', '😐 Mixed'], ['bad', '😞
 
 export function MoodSeg({ value, onChange }) {
   return <Seg options={MOOD_OPTS} value={value} onChange={onChange} />;
+}
+
+// Which nappy to log: these are two activities, so one is always picked.
+const NAPPY = [['wet', 'Wet'], ['dirty', 'Dirty']];
+
+export function NappySeg({ value, onChange }) {
+  return <Seg options={NAPPY} value={value} onChange={(v) => v && onChange(v)} />;
 }

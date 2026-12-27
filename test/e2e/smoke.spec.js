@@ -6,25 +6,32 @@ import { test, expect } from '@playwright/test';
 
 test('demo log view renders the tracker', async ({ page }) => {
   await page.goto('/?demo');
-  await expect(page.locator('#logView')).toBeVisible();
-  await expect(page.getByText('Day summary')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Start|Log now/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Today' })).toBeVisible();
+  // the log buttons sit at the bottom; tapping one opens its form
+  await page.locator('.dock-btn:visible', { hasText: 'Bottle' }).click();
+  await page.getByRole('button', { name: 'Last: 60ml milk + 30ml formula' }).click();
+  await expect(page.getByLabel('Breast milk (ml)')).toHaveValue('60');
+  await expect(page.getByLabel('Formula (ml)')).toHaveValue('30');
+  await expect(page.getByRole('button', { name: 'Log now' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('#logModal')).toHaveCount(0);
+  // three totals, which open the full list
+  await expect(page.locator('.totals > span')).toHaveCount(3);
+  await page.locator('.totals').click();
+  await expect(page.locator('#summary .sum-row.sub').first()).toBeVisible();
   // the 24h day strip inside the summary widget, pageable to previous days
   await expect(page.locator('#summary .day-band')).toBeVisible();
   await page.getByRole('button', { name: 'Previous day' }).click();
-  // the name may carry a day-mood emoji ("Yesterday 😊")
-  await expect(page.locator('#summary .day-name')).toContainText('Yesterday');
+  await expect(page.getByRole('heading', { name: 'Yesterday' })).toBeVisible();
   await expect(page.locator('#summary .day-band')).toBeVisible();
-  // the entry list follows the selected day (its h2 renders uppercase via CSS)
-  await expect(page.locator('.col-b h2')).toHaveText(/yesterday/i);
 
   // the day name doubles as a date picker: jump past the shipped week, so
   // the day comes from /api/days — band, rows and list must still render
   const back20 = new Date(Date.now() - 20 * 864e5);
   const iso = back20.toISOString().slice(0, 10);
-  await page.locator('.day-name input[type=date]').fill(iso);
+  await page.getByLabel('Pick a day').fill(iso);
   await expect(page.locator('#summary .day-band')).toBeVisible();
-  await expect(page.locator('#summary .day-name')).not.toContainText('Yesterday');
+  await expect(page.getByRole('heading', { name: 'Yesterday' })).toHaveCount(0);
   await expect(page.locator('#todayList .evt').first()).toBeVisible();
 });
 
@@ -77,7 +84,7 @@ test('demo weaning view renders the first-foods chart', async ({ page }) => {
 
 test('solids quick-log builds a meal from chips and typed foods', async ({ page }) => {
   await page.goto('/?demo');
-  await page.locator('.type-btn', { hasText: 'Solids' }).click();
+  await page.locator('.dock-btn:visible', { hasText: 'Solids' }).click();
   await page.locator('.food-chips .food-chip', { hasText: 'egg' }).first().click();
   const add = page.getByLabel('Add a food not in the list');
   await add.fill('Avocado'); // matches a chip whatever the casing
@@ -94,7 +101,7 @@ test('solids quick-log builds a meal from chips and typed foods', async ({ page 
 test('solids show in the day plan and the stats bands', async ({ page }) => {
   await page.goto('/?demo');
   await expect(page.locator('.plan-cap')).toContainText(/of 1 meal$/);
-  await expect(page.locator('.target-band')).toContainText('Planned solids 12:00');
+  await expect(page.locator('.target-band')).toContainText('Planned nap');
   await expect(page.locator('#summary .rhythm-legend')).toContainText('Solids');
   await page.getByRole('button', { name: 'Previous day' }).click();
   await expect(page.locator('.day-band')).toContainText('Solids');
@@ -113,10 +120,35 @@ test('the app runs under its CSP without violations', async ({ page }) => {
     });
   });
   // (not 'networkidle': the tracker polls, so the network never goes idle)
-  for (const [path, ready] of [['/?demo', '#logView'], ['/stats?demo', '.recharts-bar-rectangle'],
+  for (const [path, ready] of [['/?demo', '#summary'], ['/stats?demo', '.recharts-bar-rectangle'],
     ['/growth?demo', '.recharts-surface'], ['/signin', '#view-signin']]) {
     await page.goto(path);
     await expect(page.locator(ready).first()).toBeAttached();
   }
   expect(violations).toEqual([]);
+});
+
+test('a phone keeps the log buttons at the bottom, a laptop above the day', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?demo');
+  await expect(page.locator('.dock-btn:visible')).toHaveCount(5);
+  await page.getByRole('button', { name: /^More/ }).click();
+  await page.locator('#logModal .dock-btn', { hasText: 'Pump' }).click();
+  await expect(page.getByLabel('Amount pumped (ml)')).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.locator('.dock-btn:visible', { hasText: 'Nappy' }).click();
+  await page.getByRole('button', { name: 'Log now' }).click();
+  await expect(page.locator('.toast')).toContainText('Wet or dirty?');
+  await page.getByRole('button', { name: 'Close' }).click();
+  // the other views are reachable from the bottom, and lead back
+  await page.getByRole('link', { name: 'Baby' }).click();
+  await page.getByRole('link', { name: 'Weaning' }).click();
+  await page.getByRole('link', { name: 'Today' }).click();
+  await expect(page.locator('#summary')).toBeVisible();
+
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect(page.locator('.dock-btn:visible')).toHaveCount(10);
+  const dock = await page.locator('.dock').boundingBox();
+  const card = await page.locator('#summary').boundingBox();
+  expect(dock.y + dock.height).toBeLessThanOrEqual(card.y);
 });
