@@ -102,6 +102,8 @@ test('solids show in the day plan and the stats bands', async ({ page }) => {
   await page.goto('/?demo');
   await expect(page.locator('.plan-cap')).toContainText(/of 1 meal$/);
   await expect(page.locator('.target-band')).toContainText('Planned nap');
+  await expect(page.locator('.target-band')).toContainText('Planned feed');
+  await expect(page.locator('.target-band')).toContainText('Planned solids 12:00');
   await expect(page.locator('#summary .rhythm-legend')).toContainText('Solids');
   await page.getByRole('button', { name: 'Previous day' }).click();
   await expect(page.locator('.day-band')).toContainText('Solids');

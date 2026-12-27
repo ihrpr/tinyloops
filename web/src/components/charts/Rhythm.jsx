@@ -65,10 +65,10 @@ const DAY_W = 326;
 const dayX = (min) => (min / MIN_DAY) * DAY_W;
 
 /** The family's planned day as a slim ghost strip: same 24h geometry as
- *  DayBand (rendered directly below it), so planned sleeps
- *  line up with the real ones. */
+ *  DayBand (rendered directly below it), so planned naps,
+ *  feeds and solids line up with the real ones. */
 export function TargetBand({ target }) {
-  const H = 7;
+  const H = 12;
   const naps = target.spans.filter((sp) => !sp.night).length;
   return (
     <svg className="target-band" viewBox={`0 0 ${DAY_W} ${H}`} role="img"
@@ -79,6 +79,18 @@ export function TargetBand({ target }) {
           width={Math.max(dayX(sp.b) - dayX(sp.a), 3)} height={H}
           rx={2} fill={spanFill(sp)} opacity=".4">
           <title>{`Planned ${sp.night ? 'night' : 'nap'} ${fmtHm(sp.a)}–${fmtHm(sp.b)}`}</title>
+        </rect>
+      ))}
+      {target.feeds.map((m, i) => (
+        <circle key={i} cx={dayX(m)} cy={H / 2} r="3.2" fill="var(--warm)"
+          stroke="var(--card)" strokeWidth="1">
+          <title>{`Planned feed ${fmtHm(m)}`}</title>
+        </circle>
+      ))}
+      {target.solids.map((m, i) => (
+        <rect key={i} x={dayX(m) - 3.2} y={H / 2 - 3.2} width="6.4" height="6.4" rx="1.5"
+          fill="var(--solid)" stroke="var(--card)" strokeWidth="1">
+          <title>{`Planned solids ${fmtHm(m)}`}</title>
         </rect>
       ))}
     </svg>
