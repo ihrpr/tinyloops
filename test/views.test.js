@@ -1019,6 +1019,20 @@ describe('weaning chart', () => {
     expect(w.allergensDone).toBe(1);
   });
 
+  it('does not count plant-based yoghurt or cheese as cow\'s milk', () => {
+    const introduced = (notes) => buildWeaning(
+      [ev('solid', '2026-08-29T12:00', { notes })], { enabled_types: 'solid' }, NOW,
+    ).allergens.filter((a) => a.count).map((a) => a.label);
+    expect(introduced('soya yoghurt')).toEqual(['Soy']);
+    expect(introduced('Soy yogurt')).toEqual(['Soy']);
+    expect(introduced('coconut yoghurt')).toEqual([]);
+    expect(introduced('dairy-free cheese')).toEqual([]);
+    expect(introduced('yoghurt')).toEqual(['Cow’s milk']);
+    expect(introduced('goat cheese')).toEqual(['Cow’s milk']);
+    expect(introduced('soya yoghurt, cheese')).toEqual(['Cow’s milk', 'Soy']);
+    expect(introduced('soya mince with cheese')).toEqual(['Cow’s milk', 'Soy']);
+  });
+
   it('is an empty chart before the first meal', () => {
     const empty = buildWeaning([], { enabled_types: 'feed' }, NOW);
     expect(empty).toMatchObject({ enabled: false, meals: 0, headline: '0 foods tried', sub: '' });

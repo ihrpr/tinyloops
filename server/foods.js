@@ -60,9 +60,24 @@ export const ALLERGENS = [
   ['Soy', '🫘', ['soy', 'soya', 'tofu', 'edamame']],
 ];
 
-/** Allergen families a food name belongs to (usually none or one). */
+// Dairy words that also name plant-based versions ("soya yoghurt", "vegan
+// cheese"), and the words that mark a food as one of those.
+const DAIRY_STYLE = new Set(['yoghurt', 'yogurt', 'cheese', 'kefir']);
+const PLANT_BASED = /\b(soy|soya|oat|coconut|almond|cashew|vegan|plant|(dairy|milk)[ -]free|non[ -]dairy)\b/;
+
+/**
+ * Allergen families a food name belongs to (usually none or one). A
+ * plant-based yoghurt or cheese isn't a cow's milk introduction, but each
+ * side of a "with"/"and" is judged alone: "soya mince with cheese" is both.
+ */
 export function allergensOf(name) {
-  const words = new Set(String(name).toLowerCase().split(/[^a-z’']+/).filter(Boolean));
+  const words = new Set();
+  for (const part of String(name).toLowerCase().split(/\b(?:and|with)\b|[&+]/)) {
+    const plant = PLANT_BASED.test(part);
+    for (const w of part.split(/[^a-z’']+/)) {
+      if (w && !(plant && DAIRY_STYLE.has(w))) words.add(w);
+    }
+  }
   return ALLERGENS.filter(([, , keys]) => keys.some((k) => words.has(k))).map(([label]) => label);
 }
 
